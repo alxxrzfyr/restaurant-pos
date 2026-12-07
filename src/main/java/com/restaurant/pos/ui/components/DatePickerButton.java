@@ -41,11 +41,11 @@ public class DatePickerButton extends JPanel {
         btn.setText("");
         btn.setIcon(Icons.calendar(AppTheme.TEXT_PRIMARY, 15));
         btn.setBackground(AppTheme.CARD);
-        btn.setFocusable(false);
+        btn.setFocusable(true);
+        btn.setToolTipText("Choose date");
+        btn.getAccessibleContext().setAccessibleName("Choose date");
         btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        btn.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(AppTheme.BORDER),
-                BorderFactory.createEmptyBorder(2, 8, 2, 8)));
+        btn.setBorder(BorderFactory.createEmptyBorder(2, 8, 2, 8));
 
         JTextField tf = datePicker.getComponentDateTextField();
         tf.setFont(AppTheme.bodyFont());

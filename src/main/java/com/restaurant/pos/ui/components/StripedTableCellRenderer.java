@@ -43,7 +43,7 @@ public final class StripedTableCellRenderer extends DefaultTableCellRenderer {
             String text = value != null ? value.toString() : "";
             if ("PAID".equalsIgnoreCase(text) || "Available".equalsIgnoreCase(text) || "Yes".equalsIgnoreCase(text) || "Active".equalsIgnoreCase(text)) {
                 setForeground(AppTheme.SUCCESS);
-            } else if ("VOIDED".equalsIgnoreCase(text) || "86'd".equalsIgnoreCase(text) || "No".equalsIgnoreCase(text) || "Disabled".equalsIgnoreCase(text) || text.startsWith("86'd")) {
+            } else if ("VOIDED".equalsIgnoreCase(text) || "Unavailable".equalsIgnoreCase(text) || "No".equalsIgnoreCase(text) || "Disabled".equalsIgnoreCase(text) || text.startsWith("Unavailable")) {
                 setForeground(AppTheme.DANGER);
             } else if ("OPEN".equalsIgnoreCase(text)) {
                 setForeground(AppTheme.WARNING);

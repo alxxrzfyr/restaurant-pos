@@ -9,14 +9,6 @@ public final class Icons {
 
     private Icons() {}
 
-    public static Icon store(Color color, int size) {
-        return svg("store", color, size);
-    }
-
-    public static Icon brand(Color color, int size) {
-        return store(color, size);
-    }
-
     public static Icon dashboard(Color color, int size) {
         return svg("dashboard", color, size);
     }
@@ -73,16 +65,8 @@ public final class Icons {
         return svg("key", color, size);
     }
 
-    public static Icon checkCircle(Color color, int size) {
-        return svg("check-circle", color, size);
-    }
-
     public static Icon xCircle(Color color, int size) {
         return svg("x-circle", color, size);
-    }
-
-    public static Icon alertTriangle(Color color, int size) {
-        return svg("alert-triangle", color, size);
     }
 
     public static Icon printer(Color color, int size) {
@@ -105,32 +89,16 @@ public final class Icons {
         return svg("toggle-on", color, size);
     }
 
-    public static Icon toggleOff(Color color, int size) {
-        return svg("toggle-off", color, size);
-    }
-
     public static Icon camera(Color color, int size) {
         return svg("camera", color, size);
-    }
-
-    public static Icon image(Color color, int size) {
-        return svg("image", color, size);
     }
 
     public static Icon calendar(Color color, int size) {
         return svg("calendar", color, size);
     }
 
-    public static Icon user(Color color, int size) {
-        return svg("user", color, size);
-    }
-
     public static Icon trendingUp(Color color, int size) {
         return svg("trending-up", color, size);
-    }
-
-    public static Icon trendingDown(Color color, int size) {
-        return svg("trending-down", color, size);
     }
 
     public static Icon creditCard(Color color, int size) {
@@ -141,16 +109,8 @@ public final class Icons {
         return svg("banknote", color, size);
     }
 
-    public static Icon shoppingBag(Color color, int size) {
-        return svg("shopping-bag", color, size);
-    }
-
     public static Icon utensils(Color color, int size) {
         return svg("utensils", color, size);
-    }
-
-    public static Icon packageIcon(Color color, int size) {
-        return svg("package", color, size);
     }
 
     public static Icon database(Color color, int size) {
@@ -165,20 +125,8 @@ public final class Icons {
         return svg("check", color, size);
     }
 
-    public static Icon chevronRight(Color color, int size) {
-        return svg("chevron-right", color, size);
-    }
-
     public static Icon percent(Color color, int size) {
         return svg("percent", color, size);
-    }
-
-    public static Icon layers(Color color, int size) {
-        return svg("layers", color, size);
-    }
-
-    public static Icon star(Color color, int size) {
-        return svg("star", color, size);
     }
 
     public static Icon bookOpen(Color color, int size) {

@@ -6,37 +6,42 @@ import com.formdev.flatlaf.FlatLightLaf;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Font;
+import java.awt.GraphicsEnvironment;
 import java.awt.Insets;
+import java.util.Arrays;
 import java.util.Map;
 import javax.swing.UIManager;
 
 public final class AppTheme {
 
-    public static final Color BACKGROUND = Color.decode("#F8FAFC");
+    public static final Color BACKGROUND = Color.decode("#F1F3F7");
     public static final Color CARD = Color.decode("#FFFFFF");
-    public static final Color CARD_HOVER = Color.decode("#F8FAFC");
-    public static final Color PRIMARY = Color.decode("#0F172A");
-    public static final Color ACCENT = Color.decode("#2563EB");
-    public static final Color ACCENT_HOVER = Color.decode("#1D4ED8");
-    public static final Color ACCENT_SUBTLE = Color.decode("#EFF6FF");
+    public static final Color PRIMARY = Color.decode("#2659B5");
+    public static final Color ACCENT = PRIMARY;
+    public static final Color ACCENT_SUBTLE = Color.decode("#ECF2FB");
+    public static final Color SIDEBAR = Color.decode("#223C62");
+    public static final Color SIDEBAR_FOCUS = Color.decode("#304C73");
+    public static final Color SIDEBAR_SEPARATOR = Color.decode("#49617E");
+    public static final Color SIDEBAR_TEXT = Color.decode("#F1F5FC");
+    public static final Color SIDEBAR_MUTED = Color.decode("#CFDCEF");
 
-    public static final Color SUCCESS = Color.decode("#059669");
-    public static final Color SUCCESS_BG = Color.decode("#ECFDF5");
-    public static final Color SUCCESS_BORDER = Color.decode("#A7F3D0");
+    public static final Color SUCCESS = Color.decode("#245543");
+    public static final Color SUCCESS_BG = Color.decode("#E8F4ED");
+    public static final Color SUCCESS_BORDER = Color.decode("#BBDAC9");
 
-    public static final Color WARNING = Color.decode("#D97706");
+    public static final Color WARNING = Color.decode("#855010");
     public static final Color WARNING_BG = Color.decode("#FFFBEB");
     public static final Color WARNING_BORDER = Color.decode("#FDE68A");
 
-    public static final Color DANGER = Color.decode("#E11D48");
-    public static final Color DANGER_BG = Color.decode("#FFF1F2");
-    public static final Color DANGER_BORDER = Color.decode("#FECDD3");
+    public static final Color DANGER = Color.decode("#A1323C");
+    public static final Color DANGER_BG = Color.decode("#FAEAEC");
+    public static final Color DANGER_BORDER = Color.decode("#ECC8CD");
 
-    public static final Color BORDER = Color.decode("#E2E8F0");
-    public static final Color BORDER_SUBTLE = Color.decode("#F1F5F9");
-    public static final Color TEXT_PRIMARY = Color.decode("#0F172A");
-    public static final Color TEXT_SECONDARY = Color.decode("#64748B");
-    public static final Color TEXT_MUTED = Color.decode("#94A3B8");
+    public static final Color BORDER = Color.decode("#D9E0E9");
+    public static final Color BORDER_SUBTLE = Color.decode("#EEF2F7");
+    public static final Color TEXT_PRIMARY = Color.decode("#18243A");
+    public static final Color TEXT_SECONDARY = Color.decode("#46566D");
+    public static final Color TEXT_MUTED = Color.decode("#58677D");
 
     public static final int FONT_SIZE_DASHBOARD_TITLE = 22;
     public static final int FONT_SIZE_PAGE_TITLE = 18;
@@ -46,32 +51,45 @@ public final class AppTheme {
     public static final int FONT_SIZE_CAPTION = 12;
     public static final int FONT_SIZE_BADGE = 11;
 
-    private static final String FONT_FAMILY = Font.SANS_SERIF;
+    private static final String FONT_FAMILY = Arrays.stream(
+                    GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames())
+            .filter("Segoe UI"::equalsIgnoreCase)
+            .findFirst()
+            .orElse(Font.SANS_SERIF);
 
     private AppTheme() {
     }
 
     public static void install() {
         FlatLaf.setGlobalExtraDefaults(Map.of(
-                "@background", "#F8FAFC",
-                "@accentColor", "#2563EB"));
+                "@background", "#F1F3F7",
+                "@foreground", "#18243A",
+                "@accentColor", "#2659B5"));
         FlatLightLaf.setup();
 
-        UIManager.put("Component.arc", 8);
-        UIManager.put("Button.arc", 8);
+        UIManager.put("defaultFont", bodyFont());
+        UIManager.put("ButtonUI", SquircleButtonUI.class.getName());
+        UIManager.put("Button.border", new SquircleButtonBorder());
+        UIManager.put("Component.arc", 12);
+        UIManager.put("Button.arc", 12);
         UIManager.put("Button.margin", new Insets(8, 16, 8, 16));
         UIManager.put("Button.iconTextGap", 8);
         UIManager.put("Button.background", CARD);
         UIManager.put("Button.foreground", TEXT_PRIMARY);
+        UIManager.put("Button.disabledBackground", BORDER_SUBTLE);
+        UIManager.put("Button.disabledText", TEXT_MUTED);
         UIManager.put("Button.borderColor", BORDER);
-        UIManager.put("Button.hoverBorderColor", BORDER);
-        UIManager.put("Button.hoverBackground", CARD);
+        UIManager.put("Button.rollover", false);
+        UIManager.put("ToggleButton.rollover", false);
+        UIManager.put("CheckBox.rollover", false);
+        UIManager.put("RadioButton.rollover", false);
         UIManager.put("Button.default.background", PRIMARY);
         UIManager.put("Button.default.foreground", Color.WHITE);
-        UIManager.put("Button.default.hoverBackground", PRIMARY);
+        UIManager.put("Button.default.focusedBackground", PRIMARY);
+        UIManager.put("Button.default.focusedForeground", Color.WHITE);
+        UIManager.put("Button.default.pressedForeground", Color.WHITE);
         UIManager.put("Button.default.borderColor", PRIMARY);
-        UIManager.put("Button.default.hoverBorderColor", PRIMARY);
-        UIManager.put("TextComponent.arc", 8);
+        UIManager.put("TextComponent.arc", 12);
         UIManager.put("TextComponent.margin", new Insets(6, 12, 6, 12));
         UIManager.put("ProgressBar.arc", 8);
         UIManager.put("CheckBox.arc", 4);
@@ -81,14 +99,14 @@ public final class AppTheme {
         UIManager.put("TabbedPane.showTabSeparators", false);
         UIManager.put("TabbedPane.underlineColor", ACCENT);
         UIManager.put("TabbedPane.tabInsets", new Insets(10, 20, 10, 20));
-        UIManager.put("Table.selectionBackground", Color.decode("#EFF6FF"));
-        UIManager.put("Table.selectionForeground", Color.decode("#1E40AF"));
-        UIManager.put("Table.gridColor", Color.decode("#F1F5F9"));
+        UIManager.put("Table.selectionBackground", ACCENT_SUBTLE);
+        UIManager.put("Table.selectionForeground", TEXT_PRIMARY);
+        UIManager.put("Table.gridColor", BORDER_SUBTLE);
         UIManager.put("Table.rowHeight", 38);
         UIManager.put("Table.intercellSpacing", new Dimension(0, 1));
-        UIManager.put("TableHeader.bottomSeparatorColor", Color.decode("#E2E8F0"));
+        UIManager.put("TableHeader.bottomSeparatorColor", BORDER);
+        UIManager.put("TableHeader.separatorColor", BORDER_SUBTLE);
         UIManager.put("TableHeader.height", 40);
-        UIManager.put("defaultFont", bodyFont());
     }
 
     public static Font titleFont(int size) {

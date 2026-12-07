@@ -1,18 +1,19 @@
 package com.restaurant.pos.ui.components;
 
 import com.restaurant.pos.ui.theme.AppTheme;
-import com.restaurant.pos.ui.theme.Icons;
 import com.restaurant.pos.util.ImageStorage;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.imageio.ImageIO;
 import javax.swing.JFileChooser;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Cursor;
 import java.awt.Dimension;
-import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
@@ -27,6 +28,7 @@ import java.util.function.Consumer;
 
 public final class ProfilePhotoPanel extends JPanel {
 
+    private static final Logger log = LoggerFactory.getLogger(ProfilePhotoPanel.class);
     private static final int AVATAR_SIZE = 44;
     private static final Color AVATAR_BG = new Color(239, 246, 255);
     private static final Color AVATAR_BORDER = new Color(226, 232, 240);
@@ -35,13 +37,11 @@ public final class ProfilePhotoPanel extends JPanel {
     private String currentPhotoPath;
     private String displayName;
     private BufferedImage currentImage;
-    private boolean editable;
     private Consumer<String> onPhotoChanged;
 
     public ProfilePhotoPanel(String initialPhotoPath, String displayName, boolean editable) {
         super(null);
         this.displayName = displayName;
-        this.editable = editable;
         setOpaque(false);
         setPreferredSize(new Dimension(AVATAR_SIZE, AVATAR_SIZE));
         setMinimumSize(new Dimension(AVATAR_SIZE, AVATAR_SIZE));
@@ -105,7 +105,7 @@ public final class ProfilePhotoPanel extends JPanel {
     private void pickPhoto() {
         JFileChooser chooser = new JFileChooser();
         chooser.setDialogTitle("Upload Profile Photo");
-        chooser.setFileFilter(new FileNameExtensionFilter("Images (JPG, PNG, GIF, WEBP)", "jpg", "jpeg", "png", "gif", "webp"));
+        chooser.setFileFilter(new FileNameExtensionFilter("Images (JPG, PNG, GIF)", "jpg", "jpeg", "png", "gif"));
         chooser.setAcceptAllFileFilterUsed(false);
 
         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
@@ -119,8 +119,11 @@ public final class ProfilePhotoPanel extends JPanel {
                         onPhotoChanged.accept(savedPath);
                     }
                 }
-            } catch (IOException ex) {
-                System.err.println("Error saving profile photo: " + ex.getMessage());
+            } catch (IOException | IllegalArgumentException ex) {
+                log.warn("Error saving profile photo", ex);
+                JOptionPane.showMessageDialog(this,
+                        InputFilters.safeErrorMessage(ex, "Could not save profile photo."),
+                        "Photo upload failed", JOptionPane.ERROR_MESSAGE);
             }
         }
     }
@@ -166,7 +169,7 @@ public final class ProfilePhotoPanel extends JPanel {
             g2.setClip(null);
             String initials = getInitials(displayName);
             g2.setColor(AVATAR_TEXT);
-            g2.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 15));
+            g2.setFont(AppTheme.titleFont(15));
             FontMetrics fm = g2.getFontMetrics();
             int tx = x + (size - fm.stringWidth(initials)) / 2;
             int ty = y + ((size - fm.getHeight()) / 2) + fm.getAscent() - 1;
