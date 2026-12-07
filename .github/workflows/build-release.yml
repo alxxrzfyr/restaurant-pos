@@ -18,6 +18,53 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine Release Version
+        id: version
+        shell: pwsh
+        run: |
+          if ("${{ github.ref }}".StartsWith("refs/tags/")) {
+            $tag = "${{ github.ref_name }}"
+          } else {
+            $headTag = (git tag --points-at HEAD --list "v*" --sort=-v:refname | Select-Object -First 1)
+            if ($headTag) {
+              $tag = $headTag.Trim()
+            } else {
+              $latestTag = (git tag -l "v*" --sort=-v:refname | Select-Object -First 1)
+              if (-not $latestTag) {
+                $tag = "v1.0.0"
+              } elseif ($latestTag.Trim() -match '^v(\d+)\.(\d+)\.(\d+)$') {
+                $major = [int]$Matches[1]
+                $minor = [int]$Matches[2]
+                $patch = [int]$Matches[3]
+                $subjects = git log "$($latestTag.Trim())..HEAD" --pretty=format:%s
+                if ($subjects -match '^[a-z]+(\([^)]+\))?!:' -or $subjects -match 'BREAKING CHANGE') {
+                  $major++
+                  $minor = 0
+                  $patch = 0
+                } elseif ($subjects -match '^feat(\([^)]+\))?:') {
+                  $minor++
+                  $patch = 0
+                } else {
+                  $patch++
+                }
+                $tag = "v$major.$minor.$patch"
+              } else {
+                throw "Unsupported latest tag format: $latestTag"
+              }
+            }
+          }
+
+          $appVersion = $tag.TrimStart('v')
+          if ($appVersion -notmatch '^\d+\.\d+\.\d+$') {
+            $appVersion = "1.0.0"
+          }
+
+          Write-Host "Resolved release tag: $tag (app version: $appVersion)"
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "app_version=$appVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -42,7 +89,7 @@ jobs:
             --main-class "com.restaurant.pos.Main" `
             --type exe `
             --dest dist `
-            --app-version "1.0.0" `
+            --app-version "${{ steps.version.outputs.app_version }}" `
             --vendor "Restaurant POS" `
             --win-menu `
             --win-shortcut `
@@ -55,9 +102,13 @@ jobs:
           path: dist/*
 
       - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
           files: |
             dist/*.exe
             target/app.jar
