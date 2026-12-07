@@ -2,9 +2,12 @@ package com.restaurant.pos.ui.order;
 
 import com.restaurant.pos.AppContext;
 import com.restaurant.pos.exception.AuthenticationException;
+import com.restaurant.pos.exception.ValidationException;
 import com.restaurant.pos.model.User;
+import com.restaurant.pos.ui.components.InputFilters;
 import com.restaurant.pos.ui.theme.AppTheme;
 import com.restaurant.pos.ui.theme.Icons;
+import com.restaurant.pos.validation.Validator;
 import net.miginfocom.swing.MigLayout;
 
 import javax.swing.BorderFactory;
@@ -28,16 +31,22 @@ public final class ConfirmVoidDialog extends JDialog {
     private final JTextField reasonField = new JTextField(20);
     private final JPasswordField passwordField = new JPasswordField(20);
     private final JLabel errorLabel = new JLabel(" ");
+    private final JButton confirmBtn = new JButton("Void order");
 
     private String confirmedReason = null;
 
     public ConfirmVoidDialog(Frame owner, AppContext context, User currentUser, String orderNumber) {
-        super(owner, "Confirm Void - Order #" + orderNumber, true);
+        super(owner, "Void order #" + orderNumber, true);
         this.context = context;
         this.currentUser = currentUser;
         this.orderNumber = orderNumber;
 
+        InputFilters.maxLength(reasonField, 200);
+        InputFilters.maxLength(passwordField, 128);
+
         setContentPane(buildContent());
+        getRootPane().setDefaultButton(confirmBtn);
+        InputFilters.bindEscapeToDispose(this);
         pack();
         setLocationRelativeTo(owner);
         setResizable(false);
@@ -51,17 +60,18 @@ public final class ConfirmVoidDialog extends JDialog {
         JPanel panel = new JPanel(new MigLayout("fillx, insets 24, wrap 1", "[340!]"));
         panel.setBackground(AppTheme.CARD);
 
-        JLabel title = new JLabel("Void Order #" + orderNumber);
+        JLabel title = new JLabel("Void order #" + orderNumber);
         title.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_SECTION_HEADER));
         title.setForeground(AppTheme.DANGER);
         panel.add(title, "gapbottom 6");
 
-        JLabel info = new JLabel("Re-enter your password to authorize this void action:");
+        JLabel info = new JLabel("<html>Voiding removes this order from sales totals.<br>Handle any refund separately.</html>");
         info.setFont(AppTheme.bodyFont());
         info.setForeground(AppTheme.TEXT_SECONDARY);
         panel.add(info, "gapbottom 12");
 
-        JLabel reasonLabel = new JLabel("Reason for Void:");
+        JLabel reasonLabel = new JLabel("Reason for voiding");
+        reasonLabel.setLabelFor(reasonField);
         reasonLabel.setFont(AppTheme.bodyFont());
         reasonLabel.setForeground(AppTheme.TEXT_PRIMARY);
         panel.add(reasonLabel, "gapbottom 4");
@@ -69,7 +79,8 @@ public final class ConfirmVoidDialog extends JDialog {
         reasonField.setFont(AppTheme.bodyFont());
         panel.add(reasonField, "growx, h 36!, gapbottom 12");
 
-        JLabel passLabel = new JLabel("Admin Password:");
+        JLabel passLabel = new JLabel("Administrator password");
+        passLabel.setLabelFor(passwordField);
         passLabel.setFont(AppTheme.bodyFont());
         passLabel.setForeground(AppTheme.TEXT_PRIMARY);
         panel.add(passLabel, "gapbottom 4");
@@ -87,17 +98,17 @@ public final class ConfirmVoidDialog extends JDialog {
         JButton cancelBtn = new JButton("Cancel");
         cancelBtn.setFont(AppTheme.bodyFont());
         cancelBtn.setBackground(AppTheme.CARD);
-        cancelBtn.setBorder(BorderFactory.createLineBorder(AppTheme.BORDER));
+        cancelBtn.setBorder(BorderFactory.createEmptyBorder(8, 16, 8, 16));
         cancelBtn.setFocusPainted(false);
         cancelBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         cancelBtn.addActionListener(e -> dispose());
 
-        JButton confirmBtn = new JButton("Void Order");
         confirmBtn.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_BODY));
         confirmBtn.setIcon(Icons.xCircle(Color.WHITE, 16));
         confirmBtn.setIconTextGap(6);
         confirmBtn.setBackground(AppTheme.DANGER);
         confirmBtn.setForeground(Color.WHITE);
+        confirmBtn.setBorder(BorderFactory.createEmptyBorder(8, 16, 8, 16));
         confirmBtn.setFocusPainted(false);
         confirmBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         confirmBtn.addActionListener(e -> onConfirmVoid());
@@ -107,34 +118,37 @@ public final class ConfirmVoidDialog extends JDialog {
 
         panel.add(buttonPanel, "growx");
 
-        passwordField.addActionListener(e -> onConfirmVoid());
-
         return panel;
     }
 
     private void onConfirmVoid() {
+        confirmBtn.setEnabled(false);
+        errorLabel.setText(" ");
         String reason = reasonField.getText().trim();
-        if (reason.isEmpty()) {
-            errorLabel.setText("Please enter a reason for voiding.");
-            return;
-        }
-
         char[] password = passwordField.getPassword();
-        if (password.length == 0) {
-            errorLabel.setText("Password cannot be empty.");
-            return;
-        }
-
         try {
-            context.authService().login(currentUser.username(), password);
+            Validator.requireValidReason(reason, "Void reason");
+            if (password.length == 0) {
+                errorLabel.setText("Password cannot be empty.");
+                return;
+            }
+
+            context.authService().verifyCurrentUserPassword(currentUser, password);
             confirmedReason = reason;
             dispose();
+        } catch (ValidationException ex) {
+            errorLabel.setText(InputFilters.safeErrorMessage(ex, "Please enter a valid void reason."));
         } catch (AuthenticationException ex) {
+            passwordField.setText("");
             errorLabel.setText("Incorrect password. Void denied.");
         } catch (Exception ex) {
-            errorLabel.setText(ex.getMessage());
+            passwordField.setText("");
+            errorLabel.setText(InputFilters.safeErrorMessage(ex, "Could not verify password."));
         } finally {
             Arrays.fill(password, '\0');
+            if (confirmedReason == null) {
+                confirmBtn.setEnabled(true);
+            }
         }
     }
 }

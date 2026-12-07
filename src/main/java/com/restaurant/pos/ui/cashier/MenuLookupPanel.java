@@ -3,10 +3,13 @@ package com.restaurant.pos.ui.cashier;
 import com.restaurant.pos.AppContext;
 import com.restaurant.pos.model.Category;
 import com.restaurant.pos.model.MenuItem;
+import com.restaurant.pos.ui.components.EmptyStateTable;
+import com.restaurant.pos.ui.components.InputFilters;
+import com.restaurant.pos.ui.components.SquirclePanel;
 import com.restaurant.pos.ui.components.StripedTableCellRenderer;
-import com.restaurant.pos.ui.format.MoneyFormatter;
 import com.restaurant.pos.ui.theme.AppTheme;
-import com.restaurant.pos.ui.theme.Icons;
+import com.restaurant.pos.ui.theme.Squircle;
+import com.restaurant.pos.util.MoneyFormatter;
 import net.miginfocom.swing.MigLayout;
 
 import javax.swing.BorderFactory;
@@ -17,11 +20,9 @@ import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
-import javax.swing.SwingConstants;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.table.AbstractTableModel;
-import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.BorderLayout;
 import java.util.ArrayList;
 import java.util.List;
@@ -36,37 +37,56 @@ public final class MenuLookupPanel extends JPanel {
     private final JTextField searchField = new JTextField(20);
     private final JComboBox<String> categoryFilter = new JComboBox<>();
     private final MenuItemTableModel tableModel = new MenuItemTableModel();
-    private final JTable table = new JTable(tableModel);
+    private final JTable table = new EmptyStateTable(tableModel, "No matching menu items.");
 
     private List<MenuItem> allAvailableItems = new ArrayList<>();
     private List<Category> categories = new ArrayList<>();
+    private boolean updatingCategories = false;
 
     public MenuLookupPanel(AppContext context) {
         super(new BorderLayout(0, 12));
         this.context = context;
 
         setBackground(AppTheme.BACKGROUND);
-        setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
+        setBorder(BorderFactory.createEmptyBorder(20, 20, 20, 20));
+
+        InputFilters.maxLength(searchField, 100);
 
         add(buildHeaderBar(), BorderLayout.NORTH);
         add(buildTablePane(), BorderLayout.CENTER);
 
         loadData();
+        addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentShown(java.awt.event.ComponentEvent e) {
+                loadData();
+            }
+        });
     }
 
     private JPanel buildHeaderBar() {
         JPanel header = new JPanel(new MigLayout("insets 0, fillx", "[grow][]"));
         header.setOpaque(false);
 
-        JLabel title = new JLabel("Menu Lookup");
+        JPanel titleBox = new JPanel(new MigLayout("insets 0, wrap 1, gapy 2"));
+        titleBox.setOpaque(false);
+
+        JLabel title = new JLabel("Browse menu");
         title.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_PAGE_TITLE));
         title.setForeground(AppTheme.TEXT_PRIMARY);
-        header.add(title);
+
+        JLabel subtitle = new JLabel("Check available items and prices");
+        subtitle.setFont(AppTheme.captionFont());
+        subtitle.setForeground(AppTheme.TEXT_SECONDARY);
+
+        titleBox.add(title);
+        titleBox.add(subtitle);
+        header.add(titleBox, "growx");
 
         JPanel controls = new JPanel(new MigLayout("insets 0", "[][][]"));
         controls.setOpaque(false);
 
-        JLabel searchLabel = new JLabel("Search:");
+        JLabel searchLabel = new JLabel("Search");
         searchLabel.setFont(AppTheme.bodyFont());
         searchLabel.setForeground(AppTheme.TEXT_SECONDARY);
 
@@ -80,12 +100,16 @@ public final class MenuLookupPanel extends JPanel {
             public void changedUpdate(DocumentEvent e) { filter(); }
         });
 
-        JLabel catLabel = new JLabel("Category:");
+        JLabel catLabel = new JLabel("Category");
         catLabel.setFont(AppTheme.bodyFont());
         catLabel.setForeground(AppTheme.TEXT_SECONDARY);
 
         categoryFilter.setFont(AppTheme.bodyFont());
-        categoryFilter.addActionListener(e -> filter());
+        categoryFilter.addActionListener(e -> {
+            if (!updatingCategories) {
+                filter();
+            }
+        });
 
         controls.add(searchLabel);
         controls.add(searchField, "h 36!, w 200!");
@@ -97,34 +121,47 @@ public final class MenuLookupPanel extends JPanel {
     }
 
     private JPanel buildTablePane() {
-        JPanel container = new JPanel(new BorderLayout(0, 8));
+        JPanel container = new SquirclePanel(new BorderLayout(0, 8));
         container.setBackground(AppTheme.CARD);
         container.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(AppTheme.BORDER),
+                Squircle.border(AppTheme.BORDER, Squircle.PANEL_RADIUS),
                 BorderFactory.createEmptyBorder(12, 12, 12, 12)));
 
         table.setRowHeight(ROW_HEIGHT);
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.getTableHeader().setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_TABLE_HEADER));
         table.setFont(AppTheme.bodyFont());
-        DefaultTableCellRenderer centerRenderer = new DefaultTableCellRenderer();
-        centerRenderer.setHorizontalAlignment(SwingConstants.CENTER);
-        for (int i = 0; i < 3; i++) {
-            table.getColumnModel().getColumn(i).setCellRenderer(centerRenderer);
-        }
+        StripedTableCellRenderer.apply(table);
 
-        container.add(new JScrollPane(table), BorderLayout.CENTER);
+        JScrollPane scrollPane = new JScrollPane(table);
+        scrollPane.setBorder(BorderFactory.createLineBorder(AppTheme.BORDER));
+        container.add(scrollPane, BorderLayout.CENTER);
         return container;
     }
 
     private void loadData() {
+        String previousSelection = (String) categoryFilter.getSelectedItem();
         allAvailableItems = context.menuService().findAllAvailable();
         categories = context.categoryService().findAllOrdered();
 
-        categoryFilter.removeAllItems();
-        categoryFilter.addItem("All Categories");
-        for (Category cat : categories) {
-            categoryFilter.addItem(cat.name());
+        updatingCategories = true;
+        try {
+            categoryFilter.removeAllItems();
+            categoryFilter.addItem("All categories");
+            boolean foundPrevious = false;
+            for (Category cat : categories) {
+                categoryFilter.addItem(cat.name());
+                if (Objects.equals(previousSelection, cat.name())) {
+                    foundPrevious = true;
+                }
+            }
+            if (foundPrevious) {
+                categoryFilter.setSelectedItem(previousSelection);
+            } else {
+                categoryFilter.setSelectedIndex(0);
+            }
+        } finally {
+            updatingCategories = false;
         }
 
         filter();
@@ -137,7 +174,7 @@ public final class MenuLookupPanel extends JPanel {
         List<MenuItem> filtered = allAvailableItems.stream()
                 .filter(item -> {
                     boolean matchesSearch = query.isEmpty() || item.name().toLowerCase().contains(query);
-                    boolean matchesCat = selectedCategory == null || "All Categories".equals(selectedCategory)
+                    boolean matchesCat = selectedCategory == null || "All categories".equals(selectedCategory)
                             || Objects.equals(item.categoryName(), selectedCategory);
                     return matchesSearch && matchesCat;
                 })
@@ -147,7 +184,7 @@ public final class MenuLookupPanel extends JPanel {
     }
 
     private static final class MenuItemTableModel extends AbstractTableModel {
-        private static final String[] COLUMNS = {"Item Name", "Category", "Price"};
+        private static final String[] COLUMNS = {"Item", "Category", "Price"};
         private List<MenuItem> items = new ArrayList<>();
 
         void setItems(List<MenuItem> items) {

@@ -37,8 +37,8 @@ public final class CashierMainFrame extends JFrame {
             @Override
             public void windowClosing(WindowEvent e) {
                 JOptionPane.showMessageDialog(CashierMainFrame.this,
-                        "Window closing via titlebar 'X' is disabled.\nPlease use the Log Out button in the sidebar to exit.",
-                        "Logout Required", JOptionPane.WARNING_MESSAGE);
+                        "Use Sign out in the sidebar to return to the sign-in screen.",
+                        "Sign out to close", JOptionPane.WARNING_MESSAGE);
             }
         });
 
@@ -55,34 +55,33 @@ public final class CashierMainFrame extends JFrame {
         JPanel cards = new JPanel(new CardLayout());
         cards.setBackground(AppTheme.BACKGROUND);
         cards.add(new OrderPanel(context, currentUser.id(), currentUser.displayName()), CARD_NEW_ORDER);
-        cards.add(new OrderHistoryPanel(context), CARD_ORDER_HISTORY);
+        cards.add(new OrderHistoryPanel(context, currentUser), CARD_ORDER_HISTORY);
         cards.add(new MenuLookupPanel(context), CARD_MENU_LOOKUP);
 
         Sidebar sidebar = new Sidebar(cards, (CardLayout) cards.getLayout());
-        sidebar.setCurrentUser(currentUser);
         sidebar.addProfileCard(currentUser);
-        sidebar.addSection("MAIN");
-        sidebar.addItem(CARD_NEW_ORDER,     "New Order");
-        sidebar.addItem(CARD_ORDER_HISTORY, "Order History");
-        sidebar.addItem(CARD_MENU_LOOKUP,   "Menu Lookup");
+        sidebar.addSection("Workspace");
+        sidebar.addItem(CARD_NEW_ORDER,     "New order");
+        sidebar.addItem(CARD_ORDER_HISTORY, "Order history");
+        sidebar.addItem(CARD_MENU_LOOKUP,   "Browse menu");
         sidebar.selectFirst();
 
         sidebar.setLogoutListener(e -> performPasswordProtectedLogout());
 
-        setupKeyboardShortcuts(cards, (CardLayout) cards.getLayout());
+        setupKeyboardShortcuts(sidebar);
 
         content.add(sidebar, BorderLayout.WEST);
         content.add(cards, BorderLayout.CENTER);
         return content;
     }
 
-    private void setupKeyboardShortcuts(JPanel cards, CardLayout cardLayout) {
+    private void setupKeyboardShortcuts(Sidebar sidebar) {
         javax.swing.JComponent root = getRootPane();
         var inputMap = root.getInputMap(javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW);
         var actionMap = root.getActionMap();
 
         var newOrderAction = new javax.swing.AbstractAction() {
-            @Override public void actionPerformed(java.awt.event.ActionEvent e) { cardLayout.show(cards, CARD_NEW_ORDER); }
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) { sidebar.selectFirst(); }
         };
         inputMap.put(javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_F1, 0), "NAV_NEW_ORDER");
         inputMap.put(javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_F2, 0), "NAV_NEW_ORDER");
@@ -91,7 +90,7 @@ public final class CashierMainFrame extends JFrame {
 
         var searchAction = new javax.swing.AbstractAction() {
             @Override public void actionPerformed(java.awt.event.ActionEvent e) {
-                new com.restaurant.pos.ui.order.SearchDialog(CashierMainFrame.this, context).setVisible(true);
+                new com.restaurant.pos.ui.order.SearchDialog(CashierMainFrame.this, context, currentUser).setVisible(true);
             }
         };
         inputMap.put(javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_F3, 0), "OPEN_SEARCH");

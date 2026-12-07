@@ -1,6 +1,7 @@
 package com.restaurant.pos.ui.order;
 
 import com.restaurant.pos.AppContext;
+import com.restaurant.pos.exception.ValidationException;
 import com.restaurant.pos.model.Cart;
 import com.restaurant.pos.model.CartLine;
 import com.restaurant.pos.model.Category;
@@ -9,37 +10,47 @@ import com.restaurant.pos.model.MenuItem;
 import com.restaurant.pos.model.Money;
 import com.restaurant.pos.model.OrderType;
 import com.restaurant.pos.service.OrderTotals;
-import com.restaurant.pos.ui.format.MoneyFormatter;
+import com.restaurant.pos.ui.components.InputFilters;
+import com.restaurant.pos.ui.components.PrimaryButton;
+import com.restaurant.pos.ui.components.SecondaryButton;
+import com.restaurant.pos.ui.components.SquirclePanel;
+import com.restaurant.pos.ui.format.DisplayLabels;
 import com.restaurant.pos.ui.theme.AppTheme;
 import com.restaurant.pos.ui.theme.Icons;
+import com.restaurant.pos.ui.theme.Squircle;
+import com.restaurant.pos.util.MoneyFormatter;
+import com.restaurant.pos.validation.Validator;
 import net.miginfocom.swing.MigLayout;
 
 import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
+import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JRadioButton;
 import javax.swing.JScrollPane;
 import javax.swing.JTabbedPane;
-import javax.swing.JTable;
 import javax.swing.JTextField;
+import javax.swing.JViewport;
+import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
-import javax.swing.table.AbstractTableModel;
-import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Cursor;
 import java.awt.Dimension;
-import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.Frame;
-import java.awt.Graphics;
-import java.awt.Graphics2D;
 import java.awt.GridLayout;
-import java.awt.RenderingHints;
-import java.awt.geom.RoundRectangle2D;
+import java.awt.LayoutManager;
+import java.awt.Point;
+import java.awt.Rectangle;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -49,62 +60,125 @@ public final class OrderPanel extends JPanel {
     private static final int TILE_WIDTH = 190;
     private static final int TILE_HEIGHT = 185;
     private static final int GRID_COLUMNS = 3;
-    private static final int CART_WIDTH = 380;
-    private static final int ROW_HEIGHT = 38;
+    private static final int TOUCH_TARGET = 46;
 
     private final AppContext context;
     private final long cashierId;
     private final String cashierName;
     private final Cart cart = new Cart();
 
-    private final CartTableModel cartTableModel = new CartTableModel();
+    private final Map<Long, CartRow> cartRows = new HashMap<>();
+    private final JPanel cartItems = new ViewportPanel(
+            new MigLayout("insets 0, wrap 1, fillx, gapy 0, hidemode 3", "[grow, fill]"));
+    private final ReceiptDragScroller receiptDragScroller = new ReceiptDragScroller();
+    private final JLabel emptyCartLabel = new JLabel("Choose a menu item to start an order.", SwingConstants.CENTER);
+    private final JButton payButton = new PrimaryButton("Pay");
     private final JLabel subtotalLabel = new JLabel();
     private final JLabel vatLabel = new JLabel();
     private final JLabel totalLabel = new JLabel();
-    private final JRadioButton dineInRadio = new JRadioButton(OrderType.DINE_IN.displayName(), true);
-    private final JRadioButton takeOutRadio = new JRadioButton(OrderType.TAKE_OUT.displayName());
+    private final JRadioButton dineInRadio = new JRadioButton(DisplayLabels.orderType(OrderType.DINE_IN), true);
+    private final JRadioButton takeOutRadio = new JRadioButton(DisplayLabels.orderType(OrderType.TAKE_OUT));
     private final JTextField tableNumberField = new JTextField(8);
     private final JTextField notesField = new JTextField(20);
+    private final JTabbedPane menuTabs = new JTabbedPane();
 
     public OrderPanel(AppContext context, long cashierId, String cashierName) {
-        super(new BorderLayout(16, 0));
+        super(new MigLayout("insets 0, fill", "[510:52%:640,fill]16[grow,fill]", "[grow,fill]"));
         this.context = context;
         this.cashierId = cashierId;
         this.cashierName = cashierName;
         setBackground(AppTheme.BACKGROUND);
         setBorder(BorderFactory.createEmptyBorder(20, 20, 20, 20));
 
-        cart.setOrderType(OrderType.DINE_IN);
-
-        add(buildCartPanel(), BorderLayout.WEST);
-        add(buildMenuPanel(), BorderLayout.CENTER);
+        add(buildCartPanel(), "grow");
+        add(buildMenuPanel(), "grow");
+        InputFilters.tableNumber(tableNumberField, 16);
+        InputFilters.maxLength(notesField, 200);
         refreshTotals();
+        addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentShown(java.awt.event.ComponentEvent e) {
+                refreshMenu();
+            }
+        });
     }
 
     private JPanel buildMenuPanel() {
         JPanel panel = new JPanel(new BorderLayout());
         panel.setBackground(AppTheme.BACKGROUND);
 
+        menuTabs.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_TABLE_HEADER));
+        menuTabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
+        refreshMenu();
+
+        panel.add(menuTabs, BorderLayout.CENTER);
+        return panel;
+    }
+
+    public void refreshMenu() {
+        int selectedIndex = menuTabs.getSelectedIndex();
+        String selectedTitle = selectedIndex >= 0 ? menuTabs.getTitleAt(selectedIndex) : null;
+
         List<Category> categories = context.categoryService().findAllOrdered();
         List<MenuItem> allItems = context.menuService().findAllAvailable();
         Map<Long, List<MenuItem>> itemsByCategory = allItems.stream()
                 .collect(Collectors.groupingBy(MenuItem::categoryId));
 
-        JTabbedPane tabs = new JTabbedPane();
-        tabs.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_TABLE_HEADER));
-        tabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
-        for (Category category : categories) {
+        menuTabs.removeAll();
+        int restoreIndex = -1;
+        for (int i = 0; i < categories.size(); i++) {
+            Category category = categories.get(i);
             List<MenuItem> items = itemsByCategory.getOrDefault(category.id(), List.of());
-            tabs.addTab(category.name(), buildMenuGrid(items));
+            menuTabs.addTab(category.name(), buildMenuGrid(items));
+            if (selectedTitle != null && selectedTitle.equals(category.name())) {
+                restoreIndex = i;
+            }
         }
+        if (restoreIndex >= 0) {
+            menuTabs.setSelectedIndex(restoreIndex);
+        }
+        menuTabs.revalidate();
+        menuTabs.repaint();
 
-        panel.add(tabs, BorderLayout.CENTER);
-        return panel;
+        reconcileCartWithMenu(allItems);
+    }
+
+    private void reconcileCartWithMenu(List<MenuItem> availableItems) {
+        if (cart.isEmpty()) {
+            refreshTotals();
+            return;
+        }
+        Map<Long, MenuItem> availableById = new HashMap<>();
+        for (MenuItem item : availableItems) {
+            if (item.id() != null) {
+                availableById.put(item.id(), item);
+            }
+        }
+        List<String> removedNames = new ArrayList<>();
+        for (CartLine line : cart.lines()) {
+            MenuItem fresh = availableById.get(line.menuItem().id());
+            if (fresh == null) {
+                cart.removeLine(line.menuItem());
+                removedNames.add(line.menuItem().name());
+            } else {
+                cart.setQuantity(fresh, line.quantity());
+            }
+        }
+        cartItems.removeAll();
+        cartItems.add(emptyCartLabel, "growx, h " + TOUCH_TARGET + "!");
+        cartRows.clear();
+        refreshCart();
+
+        if (!removedNames.isEmpty()) {
+            JOptionPane.showMessageDialog(this,
+                    "Removed unavailable item(s) from the current order: " + String.join(", ", removedNames),
+                    "Menu updated", JOptionPane.WARNING_MESSAGE);
+        }
     }
 
     private JScrollPane buildMenuGrid(List<MenuItem> items) {
         int rows = Math.max(1, (items.size() + GRID_COLUMNS - 1) / GRID_COLUMNS);
-        JPanel grid = new JPanel(new GridLayout(rows, GRID_COLUMNS, 14, 14));
+        JPanel grid = new ViewportPanel(new GridLayout(rows, GRID_COLUMNS, 14, 14));
         grid.setBackground(AppTheme.BACKGROUND);
         grid.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
 
@@ -125,98 +199,67 @@ public final class OrderPanel extends JPanel {
         return scrollPane;
     }
 
-    private static final Map<String, java.awt.image.BufferedImage> IMAGE_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final class ViewportPanel extends JPanel implements Scrollable {
+        ViewportPanel(LayoutManager layout) {
+            super(layout);
+        }
+
+        @Override
+        public Dimension getPreferredScrollableViewportSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        public int getScrollableUnitIncrement(Rectangle visible, int orientation, int direction) {
+            return 20;
+        }
+
+        @Override
+        public int getScrollableBlockIncrement(Rectangle visible, int orientation, int direction) {
+            return Math.max(20, (orientation == SwingConstants.VERTICAL ? visible.height : visible.width) - 20);
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+            return true;
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportHeight() {
+            return getParent() instanceof JViewport viewport && viewport.getHeight() >= getPreferredSize().height;
+        }
+    }
+
+    private static final int MAX_CACHED_IMAGES = 128;
+    private static final Map<String, java.awt.image.BufferedImage> IMAGE_CACHE =
+            java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, java.awt.image.BufferedImage> eldest) {
+                    return size() > MAX_CACHED_IMAGES;
+                }
+            });
 
     private static java.awt.image.BufferedImage loadImage(String imagePath) {
         if (imagePath == null || imagePath.isBlank()) return null;
-        return IMAGE_CACHE.computeIfAbsent(imagePath, path -> {
-            java.io.File file = new java.io.File(path);
-            if (!file.exists()) return null;
-            try {
-                java.awt.image.BufferedImage raw = javax.imageio.ImageIO.read(file);
-                return makeWhiteBackgroundTransparent(raw);
-            } catch (Exception e) {
-                return null;
+        java.awt.image.BufferedImage cached = IMAGE_CACHE.get(imagePath);
+        if (cached != null) return cached;
+        java.io.File file = new java.io.File(imagePath);
+        if (!file.exists()) return null;
+        try {
+            java.awt.image.BufferedImage raw = javax.imageio.ImageIO.read(file);
+            if (raw != null) {
+                IMAGE_CACHE.put(imagePath, raw);
             }
-        });
-    }
-
-    private static java.awt.image.BufferedImage makeWhiteBackgroundTransparent(java.awt.image.BufferedImage src) {
-        if (src == null) return null;
-        int w = src.getWidth();
-        int h = src.getHeight();
-        java.awt.image.BufferedImage dst = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB);
-
-        int[] pixels = src.getRGB(0, 0, w, h, null, 0, w);
-        boolean[] visited = new boolean[pixels.length];
-        java.util.ArrayDeque<Integer> queue = new java.util.ArrayDeque<>();
-
-        java.util.function.IntPredicate isNearWhite = index -> {
-            int c = pixels[index];
-            int a = (c >> 24) & 0xFF;
-            if (a < 10) return true;
-            int r = (c >> 16) & 0xFF;
-            int g = (c >> 8) & 0xFF;
-            int b = c & 0xFF;
-            return r >= 235 && g >= 235 && b >= 235;
-        };
-
-        for (int x = 0; x < w; x++) {
-            int idxTop = x;
-            int idxBottom = (h - 1) * w + x;
-            if (isNearWhite.test(idxTop)) { visited[idxTop] = true; queue.add(idxTop); }
-            if (isNearWhite.test(idxBottom)) { visited[idxBottom] = true; queue.add(idxBottom); }
+            return raw;
+        } catch (Exception e) {
+            return null;
         }
-        for (int y = 0; y < h; y++) {
-            int idxLeft = y * w;
-            int idxRight = y * w + (w - 1);
-            if (!visited[idxLeft] && isNearWhite.test(idxLeft)) { visited[idxLeft] = true; queue.add(idxLeft); }
-            if (!visited[idxRight] && isNearWhite.test(idxRight)) { visited[idxRight] = true; queue.add(idxRight); }
-        }
-
-        while (!queue.isEmpty()) {
-            int curr = queue.poll();
-            pixels[curr] = 0x00FFFFFF;
-
-            int cx = curr % w;
-            int cy = curr / w;
-
-            if (cx > 0) {
-                int n = curr - 1;
-                if (!visited[n] && isNearWhite.test(n)) { visited[n] = true; queue.add(n); }
-            }
-            if (cx < w - 1) {
-                int n = curr + 1;
-                if (!visited[n] && isNearWhite.test(n)) { visited[n] = true; queue.add(n); }
-            }
-            if (cy > 0) {
-                int n = curr - w;
-                if (!visited[n] && isNearWhite.test(n)) { visited[n] = true; queue.add(n); }
-            }
-            if (cy < h - 1) {
-                int n = curr + w;
-                if (!visited[n] && isNearWhite.test(n)) { visited[n] = true; queue.add(n); }
-            }
-        }
-
-        dst.setRGB(0, 0, w, h, pixels, 0, w);
-        return dst;
     }
 
     private JPanel createMenuTile(MenuItem item) {
-        JPanel tile = new JPanel(new MigLayout("insets 10, fill, wrap 1", "[grow, fill]", "[grow 68, fill][grow 32, center]")) {
-            @Override
-            protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(getBackground());
-                g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 8, 8));
-                g2.dispose();
-                super.paintComponent(g);
-            }
-        };
+        JPanel tile = new SquirclePanel(new MigLayout("insets 10, fill, wrap 1", "[grow, fill]", "[grow 68, fill][grow 32, center]"));
         tile.setBackground(AppTheme.CARD);
-        tile.setBorder(BorderFactory.createLineBorder(AppTheme.BORDER, 1));
+        tile.setBorder(Squircle.border(AppTheme.BORDER, Squircle.PANEL_RADIUS));
         tile.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         tile.setPreferredSize(new Dimension(TILE_WIDTH, TILE_HEIGHT));
         tile.setMinimumSize(new Dimension(140, 160));
@@ -234,7 +277,7 @@ public final class OrderPanel extends JPanel {
         nameLabel.setHorizontalAlignment(JLabel.CENTER);
 
         JLabel priceLabel = new JLabel(MoneyFormatter.format(item.price()));
-        priceLabel.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 13));
+        priceLabel.setFont(AppTheme.titleFont(13));
         priceLabel.setForeground(AppTheme.ACCENT);
         priceLabel.setHorizontalAlignment(JLabel.CENTER);
 
@@ -245,28 +288,36 @@ public final class OrderPanel extends JPanel {
 
         tile.addMouseListener(new java.awt.event.MouseAdapter() {
             @Override
-            public void mouseClicked(java.awt.event.MouseEvent e) {
-                cart.addItem(item);
-                refreshCart();
+            public void mousePressed(java.awt.event.MouseEvent e) {
+                if (SwingUtilities.isLeftMouseButton(e)) {
+                    addItemToCart(item);
+                }
             }
 
-            @Override
-            public void mouseEntered(java.awt.event.MouseEvent e) {
-                tile.setBackground(AppTheme.BORDER_SUBTLE);
-                tile.setBorder(BorderFactory.createLineBorder(Color.decode("#94A3B8"), 1));
-            }
-
-            @Override
-            public void mouseExited(java.awt.event.MouseEvent e) {
-                tile.setBackground(AppTheme.CARD);
-                tile.setBorder(BorderFactory.createLineBorder(AppTheme.BORDER, 1));
-            }
         });
 
         return tile;
     }
 
+    private void addItemToCart(MenuItem item) {
+        if (cart.quantityOf(item) >= Cart.MAX_LINE_QUANTITY) {
+            JOptionPane.showMessageDialog(this,
+                    "Maximum quantity of " + Cart.MAX_LINE_QUANTITY + " reached for " + item.name() + ".",
+                    "Quantity limit", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        try {
+            cart.addItem(item);
+            refreshCart();
+        } catch (ValidationException ex) {
+            JOptionPane.showMessageDialog(this,
+                    InputFilters.safeErrorMessage(ex, "Cannot add more of this item."),
+                    "Quantity limit", JOptionPane.INFORMATION_MESSAGE);
+        }
+    }
+
     private static final class ScaledImagePanel extends JPanel {
+        private static final Icon PLACEHOLDER = Icons.utensils(AppTheme.TEXT_MUTED, 22);
         private final java.awt.image.BufferedImage image;
 
         ScaledImagePanel(java.awt.image.BufferedImage image) {
@@ -285,12 +336,9 @@ public final class OrderPanel extends JPanel {
                 java.awt.Graphics2D g2 = (java.awt.Graphics2D) g.create();
                 g2.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
                 g2.setColor(AppTheme.BORDER_SUBTLE);
-                g2.fillRoundRect(2, 2, panelW - 4, panelH - 4, 6, 6);
-                g2.setColor(AppTheme.TEXT_MUTED);
-                g2.setFont(new java.awt.Font(java.awt.Font.SANS_SERIF, java.awt.Font.PLAIN, 11));
-                java.awt.FontMetrics fm = g2.getFontMetrics();
-                String text = "No Image";
-                g2.drawString(text, (panelW - fm.stringWidth(text)) / 2, (panelH + fm.getAscent()) / 2 - 2);
+                g2.fill(Squircle.shape(2, 2, panelW - 4, panelH - 4, Squircle.CONTROL_RADIUS));
+                PLACEHOLDER.paintIcon(this, g2, (panelW - PLACEHOLDER.getIconWidth()) / 2,
+                        (panelH - PLACEHOLDER.getIconHeight()) / 2);
                 g2.dispose();
                 return;
             }
@@ -320,135 +368,145 @@ public final class OrderPanel extends JPanel {
     }
 
     private JPanel buildCartPanel() {
-        JPanel panel = new JPanel(new MigLayout("insets 18, wrap 1, fill", "[" + CART_WIDTH + "!]"));
-        panel.setBackground(AppTheme.CARD);
-        panel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(AppTheme.BORDER, 1),
-                BorderFactory.createEmptyBorder(4, 4, 4, 4)));
+        JPanel panel = new SquirclePanel(new MigLayout("insets 18, wrap 1, fill", "[grow,fill]"));
 
-        JLabel title = new JLabel("Current Order");
+        JPanel heading = new JPanel(new MigLayout("insets 0, fillx", "[grow][]"));
+        heading.setOpaque(false);
+        JLabel title = new JLabel("Current order");
         title.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_PAGE_TITLE));
         title.setForeground(AppTheme.TEXT_PRIMARY);
-        panel.add(title, "growx, gapbottom 14");
+        heading.add(title);
+        JButton clearButton = new SecondaryButton("Clear order");
+        clearButton.addActionListener(event -> confirmClearOrder());
+        heading.add(clearButton, "h " + TOUCH_TARGET + "!");
+        panel.add(heading, "growx, gapbottom 4");
 
-        JPanel orderTypePanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 16, 0));
-        orderTypePanel.setOpaque(false);
-        ButtonGroup typeGroup = new ButtonGroup();
-        typeGroup.add(dineInRadio);
-        typeGroup.add(takeOutRadio);
-        dineInRadio.setOpaque(false);
-        takeOutRadio.setOpaque(false);
-        dineInRadio.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_TABLE_HEADER));
-        takeOutRadio.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_TABLE_HEADER));
-        dineInRadio.addActionListener(e -> cart.setOrderType(OrderType.DINE_IN));
-        takeOutRadio.addActionListener(e -> cart.setOrderType(OrderType.TAKE_OUT));
-        orderTypePanel.add(dineInRadio);
-        orderTypePanel.add(takeOutRadio);
-        panel.add(orderTypePanel, "gapbottom 10");
-
-        JPanel fieldsPanel = new JPanel(new MigLayout("insets 0, wrap 2", "[][grow, fill]"));
-        fieldsPanel.setOpaque(false);
-        JLabel tableLabel = new JLabel("Table #:");
-        tableLabel.setFont(AppTheme.bodyFont());
-        tableLabel.setForeground(AppTheme.TEXT_SECONDARY);
-        JLabel notesLabel = new JLabel("Notes:");
-        notesLabel.setFont(AppTheme.bodyFont());
-        notesLabel.setForeground(AppTheme.TEXT_SECONDARY);
-        tableNumberField.setFont(AppTheme.bodyFont());
-        notesField.setFont(AppTheme.bodyFont());
-        fieldsPanel.add(tableLabel);
-        fieldsPanel.add(tableNumberField, "h 36!");
-        fieldsPanel.add(notesLabel);
-        fieldsPanel.add(notesField, "h 36!");
-        panel.add(fieldsPanel, "growx, gapbottom 12");
-
-        JTable cartTable = new JTable(cartTableModel);
-        cartTable.setRowHeight(ROW_HEIGHT);
-        cartTable.getTableHeader().setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_TABLE_HEADER));
-        cartTable.setFont(AppTheme.bodyFont());
-        cartTable.getColumnModel().getColumn(0).setPreferredWidth(170);
-        cartTable.getColumnModel().getColumn(1).setPreferredWidth(50);
-        cartTable.getColumnModel().getColumn(2).setPreferredWidth(100);
-
-        com.restaurant.pos.ui.components.StripedTableCellRenderer.apply(cartTable);
-        DefaultTableCellRenderer centerRenderer = new DefaultTableCellRenderer();
-        centerRenderer.setHorizontalAlignment(SwingConstants.CENTER);
-        for (int i = 0; i < 3; i++) {
-            cartTable.getColumnModel().getColumn(i).setCellRenderer(centerRenderer);
+        JPanel orderType = new JPanel(new MigLayout("insets 0, fillx", "[grow,fill][grow,fill]"));
+        orderType.setOpaque(false);
+        ButtonGroup types = new ButtonGroup();
+        types.add(dineInRadio);
+        types.add(takeOutRadio);
+        for (JRadioButton option : List.of(dineInRadio, takeOutRadio)) {
+            option.setOpaque(false);
+            option.setFont(AppTheme.boldBodyFont());
+            option.setBorder(BorderFactory.createEmptyBorder(0, 12, 0, 12));
+            orderType.add(option, "h " + TOUCH_TARGET + "!");
         }
+        panel.add(orderType, "growx, gapbottom 4");
 
-        JScrollPane cartScroll = new JScrollPane(cartTable);
-        cartScroll.setBorder(BorderFactory.createLineBorder(AppTheme.BORDER));
-        panel.add(cartScroll, "grow, push, gapbottom 12");
+        JPanel fields = new JPanel(new MigLayout("insets 0, wrap 2, hidemode 3", "[64!,fill][grow,fill]"));
+        fields.setOpaque(false);
+        JLabel tableLabel = fieldLabel("Table #", tableNumberField);
+        JLabel notesLabel = fieldLabel("Notes", notesField);
+        fields.add(tableLabel);
+        fields.add(tableNumberField, "h " + TOUCH_TARGET + "!");
+        fields.add(notesLabel);
+        fields.add(notesField, "h " + TOUCH_TARGET + "!");
+        dineInRadio.addItemListener(event -> {
+            boolean dineIn = dineInRadio.isSelected();
+            tableLabel.setVisible(dineIn);
+            tableNumberField.setVisible(dineIn);
+            fields.revalidate();
+            fields.repaint();
+        });
+        panel.add(fields, "growx, gapbottom 8");
 
-        JPanel qtyPanel = new JPanel(new MigLayout("insets 0", "[grow]8[grow]8[grow]"));
-        qtyPanel.setOpaque(false);
+        panel.add(buildCartList(), "grow, push, hmin 105, gapbottom 8");
 
-        JButton removeBtn = createActionBtn("- 1", null, false);
-        JButton addBtn = createActionBtn("+ 1", null, false);
-        JButton deleteBtn = createActionBtn("Remove", Icons.trash(AppTheme.DANGER, 14), true);
-
-        removeBtn.addActionListener(e -> adjustSelectedLine(cartTable, -1));
-        addBtn.addActionListener(e -> adjustSelectedLine(cartTable, 1));
-        deleteBtn.addActionListener(e -> removeSelectedLine(cartTable));
-
-        qtyPanel.add(removeBtn, "growx, h 36!");
-        qtyPanel.add(addBtn, "growx, h 36!");
-        qtyPanel.add(deleteBtn, "growx, h 36!");
-        panel.add(qtyPanel, "growx, gapbottom 14");
-
-        JPanel totalsPanel = new JPanel(new MigLayout("insets 10 0 10 0, wrap 2", "[grow][right]"));
+        JPanel totalsPanel = new JPanel(new MigLayout("insets 4 3 6 3, wrap 2", "[grow][right]"));
         totalsPanel.setOpaque(false);
         totalsPanel.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, AppTheme.BORDER));
-        addTotalRow(totalsPanel, "Subtotal:", subtotalLabel, false);
-        addTotalRow(totalsPanel, "VAT:", vatLabel, false);
-        addTotalRow(totalsPanel, "Total Due:", totalLabel, true);
-        panel.add(totalsPanel, "growx, gapbottom 16");
+        addTotalRow(totalsPanel, "Subtotal", subtotalLabel, false);
+        addTotalRow(totalsPanel, "VAT", vatLabel, false);
+        addTotalRow(totalsPanel, "Total due", totalLabel, true);
+        panel.add(totalsPanel, "growx, gapbottom 6");
 
-        com.restaurant.pos.ui.components.PrimaryButton placeOrderButton = new com.restaurant.pos.ui.components.PrimaryButton("Place Order", Icons.check(Color.WHITE, 18));
-        placeOrderButton.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_SECTION_HEADER));
-        placeOrderButton.addActionListener(e -> openPaymentDialog());
-        panel.add(placeOrderButton, "growx, h 50!");
-
-        com.restaurant.pos.ui.components.SecondaryButton clearBtn = new com.restaurant.pos.ui.components.SecondaryButton("Clear Order");
-        clearBtn.setFont(AppTheme.bodyFont());
-        clearBtn.setForeground(AppTheme.TEXT_SECONDARY);
-        clearBtn.addActionListener(e -> {
-            cart.clear();
-            cart.setOrderType(OrderType.DINE_IN);
-            dineInRadio.setSelected(true);
-            tableNumberField.setText("");
-            notesField.setText("");
-            refreshCart();
-        });
-        panel.add(clearBtn, "growx, h 38!, gaptop 8");
-
+        payButton.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_SECTION_HEADER));
+        payButton.addActionListener(event -> openPaymentDialog());
+        panel.add(payButton, "growx, h 54!");
         return panel;
     }
 
-    private JButton createActionBtn(String text, javax.swing.Icon icon, boolean danger) {
-        JButton btn = new JButton(text);
-        if (icon != null) {
-            btn.setIcon(icon);
-            btn.setIconTextGap(6);
+    private static JLabel fieldLabel(String text, JTextField field) {
+        JLabel label = new JLabel(text);
+        label.setFont(AppTheme.bodyFont());
+        label.setForeground(AppTheme.TEXT_SECONDARY);
+        label.setLabelFor(field);
+        field.setFont(AppTheme.bodyFont());
+        return label;
+    }
+
+    private JPanel buildCartList() {
+        JPanel list = new JPanel(new BorderLayout());
+        list.setBackground(AppTheme.CARD);
+        list.setBorder(BorderFactory.createLineBorder(AppTheme.BORDER));
+        cartItems.setBackground(AppTheme.CARD);
+
+        JScrollPane scroll = new JScrollPane(cartItems, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
+                JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.setBorder(null);
+        scroll.getVerticalScrollBar().setPreferredSize(new Dimension(20, 0));
+        scroll.getVerticalScrollBar().setUnitIncrement(TOUCH_TARGET);
+        list.add(scroll, BorderLayout.CENTER);
+        receiptDragScroller.attach(cartItems);
+
+        emptyCartLabel.setFont(AppTheme.bodyFont());
+        emptyCartLabel.setForeground(AppTheme.TEXT_SECONDARY);
+        cartItems.add(emptyCartLabel, "growx, h " + TOUCH_TARGET + "!");
+        return list;
+    }
+
+    private static final class ReceiptDragScroller extends MouseAdapter {
+        private int pressedY;
+        private int initialScroll;
+
+        void attach(java.awt.Component component) {
+            component.addMouseListener(this);
+            component.addMouseMotionListener(this);
         }
-        btn.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_BODY));
-        if (danger) {
-            btn.setBackground(AppTheme.DANGER_BG);
-            btn.setForeground(AppTheme.DANGER);
-            btn.setBorder(BorderFactory.createCompoundBorder(
-                    BorderFactory.createLineBorder(AppTheme.DANGER_BORDER, 1),
-                    BorderFactory.createEmptyBorder(6, 12, 6, 12)));
-        } else {
-            btn.setBackground(AppTheme.CARD);
-            btn.setForeground(AppTheme.TEXT_PRIMARY);
-            btn.setBorder(BorderFactory.createCompoundBorder(
-                    BorderFactory.createLineBorder(AppTheme.BORDER, 1),
-                    BorderFactory.createEmptyBorder(6, 12, 6, 12)));
+
+        @Override
+        public void mousePressed(MouseEvent event) {
+            if (SwingUtilities.isLeftMouseButton(event) && viewport(event) instanceof JViewport view) {
+                pressedY = SwingUtilities.convertPoint(event.getComponent(), event.getPoint(), view).y;
+                initialScroll = view.getViewPosition().y;
+            }
         }
-        btn.setFocusPainted(false);
-        btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        return btn;
+
+        @Override
+        public void mouseDragged(MouseEvent event) {
+            if ((event.getModifiersEx() & MouseEvent.BUTTON1_DOWN_MASK) == 0
+                    || !(viewport(event) instanceof JViewport view)) {
+                return;
+            }
+            int y = SwingUtilities.convertPoint(event.getComponent(), event.getPoint(), view).y;
+            int max = Math.max(0, view.getViewSize().height - view.getExtentSize().height);
+            view.setViewPosition(new Point(0, Math.clamp(initialScroll + pressedY - y, 0, max)));
+        }
+
+        private static java.awt.Container viewport(MouseEvent event) {
+            return SwingUtilities.getAncestorOfClass(JViewport.class, event.getComponent());
+        }
+    }
+
+    private void confirmClearOrder() {
+        if (!cart.isEmpty()) {
+            String[] options = {"Keep order", "Clear order"};
+            int choice = JOptionPane.showOptionDialog(this, "Remove all items and notes from this order?",
+                    "Clear order", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[0]);
+            if (choice != 1) {
+                return;
+            }
+        }
+        resetOrder();
+    }
+
+    private void resetOrder() {
+        cart.clear();
+        dineInRadio.setSelected(true);
+        tableNumberField.setText("");
+        notesField.setText("");
+        refreshCart();
     }
 
     private void addTotalRow(JPanel panel, String label, JLabel valueLabel, boolean bold) {
@@ -459,39 +517,40 @@ public final class OrderPanel extends JPanel {
         caption.setFont(font);
         caption.setForeground(bold ? AppTheme.TEXT_PRIMARY : AppTheme.TEXT_SECONDARY);
 
-        valueLabel.setFont(bold ? AppTheme.titleFont(AppTheme.FONT_SIZE_SECTION_HEADER) : AppTheme.bodyFont());
+        valueLabel.setFont(bold ? AppTheme.titleFont(AppTheme.FONT_SIZE_PAGE_TITLE) : AppTheme.bodyFont());
         valueLabel.setForeground(bold ? AppTheme.ACCENT : AppTheme.TEXT_PRIMARY);
+        valueLabel.setHorizontalAlignment(SwingConstants.RIGHT);
+        valueLabel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 4));
 
-        panel.add(caption, "gaptop 4");
-        panel.add(valueLabel, "gaptop 4");
-    }
-
-    private void adjustSelectedLine(JTable table, int delta) {
-        int row = table.getSelectedRow();
-        if (row < 0) return;
-        CartLine line = cart.lines().get(row);
-        if (delta > 0) {
-            cart.addItem(line.menuItem());
-        } else {
-            cart.removeOneUnit(line.menuItem());
-        }
-        refreshCart();
-    }
-
-    private void removeSelectedLine(JTable table) {
-        int row = table.getSelectedRow();
-        if (row < 0) return;
-        CartLine line = cart.lines().get(row);
-        cart.removeLine(line.menuItem());
-        refreshCart();
+        panel.add(caption, "gaptop 4, growx");
+        panel.add(valueLabel, "gaptop 4, wmin 116, growx");
     }
 
     private void refreshCart() {
-        cartTableModel.fireTableDataChanged();
+        List<CartLine> lines = cart.lines();
+        cartRows.entrySet().removeIf(entry -> {
+            if (cart.quantityOf(entry.getValue().item) > 0) {
+                return false;
+            }
+            cartItems.remove(entry.getValue());
+            return true;
+        });
+        for (CartLine line : lines) {
+            CartRow row = cartRows.computeIfAbsent(line.menuItem().id(), id -> {
+                CartRow created = new CartRow(line.menuItem());
+                cartItems.add(created, "growx");
+                return created;
+            });
+            row.update(line);
+        }
+        emptyCartLabel.setVisible(lines.isEmpty());
+        cartItems.revalidate();
+        cartItems.repaint();
         refreshTotals();
     }
 
     private void refreshTotals() {
+        payButton.setEnabled(!cart.isEmpty());
         if (cart.isEmpty()) {
             subtotalLabel.setText(MoneyFormatter.format(Money.ZERO));
             vatLabel.setText(MoneyFormatter.format(Money.ZERO));
@@ -507,8 +566,26 @@ public final class OrderPanel extends JPanel {
     private void openPaymentDialog() {
         if (cart.isEmpty()) return;
 
-        cart.setTableNumber(tableNumberField.getText().trim().isEmpty() ? null : tableNumberField.getText().trim());
-        cart.setNotes(notesField.getText().trim().isEmpty() ? null : notesField.getText().trim());
+        boolean dineIn = dineInRadio.isSelected();
+        String tableNumber = dineIn ? optionalText(tableNumberField) : null;
+        String notes = optionalText(notesField);
+        try {
+            if (tableNumber != null) {
+                Validator.requireOptionalTableNumber(tableNumber);
+            }
+            if (notes != null) {
+                Validator.requireOptionalText(notes, "Notes", 200);
+            }
+        } catch (ValidationException ex) {
+            JOptionPane.showMessageDialog(this,
+                    InputFilters.safeErrorMessage(ex, "Invalid order details."),
+                    "Invalid order details", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+
+        cart.setOrderType(dineIn ? OrderType.DINE_IN : OrderType.TAKE_OUT);
+        cart.setTableNumber(tableNumber);
+        cart.setNotes(notes);
 
         Frame owner = (Frame) SwingUtilities.getWindowAncestor(this);
         OrderTotals totals = context.orderService().calculateTotals(cart);
@@ -521,42 +598,68 @@ public final class OrderPanel extends JPanel {
             ReceiptDialog receiptDialog = new ReceiptDialog(owner, context, result);
             receiptDialog.setVisible(true);
 
-            cart.clear();
-            cart.setOrderType(OrderType.DINE_IN);
-            dineInRadio.setSelected(true);
-            tableNumberField.setText("");
-            notesField.setText("");
-            refreshCart();
+            resetOrder();
         }
     }
 
-    private final class CartTableModel extends AbstractTableModel {
-        private static final String[] COLUMNS = {"Item", "Qty", "Total"};
+    private static String optionalText(JTextField field) {
+        String text = field.getText().trim();
+        return text.isEmpty() ? null : text;
+    }
 
-        @Override
-        public int getRowCount() {
-            return cart.lines().size();
+    private final class CartRow extends JPanel {
+        private final MenuItem item;
+        private final JLabel quantity = new JLabel("", SwingConstants.CENTER);
+        private final JLabel lineTotal = new JLabel();
+        private final JButton decrease;
+
+        CartRow(MenuItem item) {
+            super(new MigLayout("insets 6 8 6 8, fillx", "[grow,fill]8[][24!,center][]8[88:88:,right]"));
+            this.item = item;
+            setBackground(AppTheme.CARD);
+            setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, AppTheme.BORDER_SUBTLE));
+
+            JLabel name = new JLabel(item.name());
+            name.setFont(AppTheme.boldBodyFont());
+            name.setToolTipText(item.name());
+            add(name, "wmin 0");
+            receiptDragScroller.attach(this);
+            receiptDragScroller.attach(name);
+
+            decrease = quantityButton("\u2212", "Remove one " + item.name(), () -> {
+                cart.removeOneUnit(item);
+                refreshCart();
+            });
+            add(decrease, touchSize());
+            quantity.setFont(AppTheme.boldBodyFont());
+            add(quantity);
+            receiptDragScroller.attach(quantity);
+            add(quantityButton("+", "Add one " + item.name(), () -> addItemToCart(item)), touchSize());
+            lineTotal.setFont(AppTheme.bodyFont());
+            add(lineTotal, "right");
+            receiptDragScroller.attach(lineTotal);
         }
 
-        @Override
-        public int getColumnCount() {
-            return COLUMNS.length;
+        void update(CartLine line) {
+            quantity.setText(Integer.toString(line.quantity()));
+            lineTotal.setText(MoneyFormatter.format(line.lineTotal()));
+            String action = line.quantity() == 1 ? "Remove " : "Remove one ";
+            decrease.setToolTipText(action + item.name());
+            decrease.getAccessibleContext().setAccessibleName(action + item.name());
         }
+    }
 
-        @Override
-        public String getColumnName(int column) {
-            return COLUMNS[column];
-        }
+    private static JButton quantityButton(String symbol, String label, Runnable action) {
+        JButton button = new JButton(symbol);
+        button.setFont(AppTheme.titleFont(20));
+        button.setMargin(new java.awt.Insets(0, 0, 0, 0));
+        button.setToolTipText(label);
+        button.getAccessibleContext().setAccessibleName(label);
+        button.addActionListener(event -> action.run());
+        return button;
+    }
 
-        @Override
-        public Object getValueAt(int rowIndex, int columnIndex) {
-            CartLine line = cart.lines().get(rowIndex);
-            return switch (columnIndex) {
-                case 0 -> line.menuItem().name();
-                case 1 -> line.quantity();
-                case 2 -> MoneyFormatter.format(line.lineTotal());
-                default -> "";
-            };
-        }
+    private static String touchSize() {
+        return "w " + TOUCH_TARGET + "!, h " + TOUCH_TARGET + "!";
     }
 }

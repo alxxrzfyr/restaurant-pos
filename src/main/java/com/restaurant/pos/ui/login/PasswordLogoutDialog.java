@@ -3,6 +3,7 @@ package com.restaurant.pos.ui.login;
 import com.restaurant.pos.AppContext;
 import com.restaurant.pos.exception.AuthenticationException;
 import com.restaurant.pos.model.User;
+import com.restaurant.pos.ui.components.InputFilters;
 import com.restaurant.pos.ui.theme.AppTheme;
 import com.restaurant.pos.ui.theme.Icons;
 import net.miginfocom.swing.MigLayout;
@@ -25,15 +26,20 @@ public final class PasswordLogoutDialog extends JDialog {
 
     private final JPasswordField passwordField = new JPasswordField(20);
     private final JLabel errorLabel = new JLabel(" ");
+    private final JButton logoutBtn = new JButton("Sign out");
 
     private boolean authenticated = false;
 
     public PasswordLogoutDialog(Frame owner, AppContext context, User currentUser) {
-        super(owner, "Confirm Logout", true);
+        super(owner, "Sign out", true);
         this.context = context;
         this.currentUser = currentUser;
 
+        InputFilters.maxLength(passwordField, 128);
+
         setContentPane(buildContent());
+        getRootPane().setDefaultButton(logoutBtn);
+        InputFilters.bindEscapeToDispose(this);
         pack();
         setLocationRelativeTo(owner);
         setResizable(false);
@@ -47,17 +53,17 @@ public final class PasswordLogoutDialog extends JDialog {
         JPanel panel = new JPanel(new MigLayout("fillx, insets 24, wrap 1", "[320!]"));
         panel.setBackground(AppTheme.CARD);
 
-        JLabel title = new JLabel("Authorize Log Out");
+        JLabel title = new JLabel("Sign out");
         title.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_SECTION_HEADER));
         title.setForeground(AppTheme.TEXT_PRIMARY);
         panel.add(title, "gapbottom 4");
 
-        JLabel info = new JLabel("Logged in as " + currentUser.displayName() + " (" + currentUser.username() + ")");
+        JLabel info = new JLabel("Signed in as " + currentUser.displayName() + " (" + currentUser.username() + ")");
         info.setFont(AppTheme.bodyFont());
         info.setForeground(AppTheme.TEXT_SECONDARY);
         panel.add(info, "gapbottom 14");
 
-        JLabel passLabel = new JLabel("Enter password to confirm:");
+        JLabel passLabel = new JLabel("Password");
         passLabel.setFont(AppTheme.bodyFont());
         passLabel.setForeground(AppTheme.TEXT_PRIMARY);
         panel.add(passLabel, "gapbottom 4");
@@ -75,17 +81,17 @@ public final class PasswordLogoutDialog extends JDialog {
         JButton cancelBtn = new JButton("Cancel");
         cancelBtn.setFont(AppTheme.bodyFont());
         cancelBtn.setBackground(AppTheme.CARD);
-        cancelBtn.setBorder(BorderFactory.createLineBorder(AppTheme.BORDER));
+        cancelBtn.setBorder(BorderFactory.createEmptyBorder(8, 16, 8, 16));
         cancelBtn.setFocusPainted(false);
         cancelBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         cancelBtn.addActionListener(e -> dispose());
 
-        JButton logoutBtn = new JButton("Log Out");
         logoutBtn.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_BODY));
         logoutBtn.setIcon(Icons.logout(Color.WHITE, 16));
         logoutBtn.setIconTextGap(6);
         logoutBtn.setBackground(AppTheme.DANGER);
         logoutBtn.setForeground(Color.WHITE);
+        logoutBtn.setBorder(BorderFactory.createEmptyBorder(8, 16, 8, 16));
         logoutBtn.setFocusPainted(false);
         logoutBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         logoutBtn.addActionListener(e -> onConfirmLogout());
@@ -95,28 +101,32 @@ public final class PasswordLogoutDialog extends JDialog {
 
         panel.add(buttonPanel, "growx");
 
-        passwordField.addActionListener(e -> onConfirmLogout());
-
         return panel;
     }
 
     private void onConfirmLogout() {
+        logoutBtn.setEnabled(false);
+        errorLabel.setText(" ");
         char[] password = passwordField.getPassword();
-        if (password.length == 0) {
-            errorLabel.setText("Password cannot be empty.");
-            return;
-        }
-
         try {
-            context.authService().login(currentUser.username(), password);
+            if (password.length == 0) {
+                errorLabel.setText("Password cannot be empty.");
+                return;
+            }
+
+            context.authService().verifyCurrentUserPassword(currentUser, password);
             authenticated = true;
             dispose();
         } catch (AuthenticationException ex) {
-            errorLabel.setText("Incorrect password. Logout denied.");
+            errorLabel.setText("Incorrect password. Could not sign out.");
         } catch (Exception ex) {
-            errorLabel.setText(ex.getMessage());
+            errorLabel.setText(InputFilters.safeErrorMessage(ex, "Could not verify password."));
         } finally {
             Arrays.fill(password, '\0');
+            if (!authenticated) {
+                passwordField.setText("");
+                logoutBtn.setEnabled(true);
+            }
         }
     }
 }

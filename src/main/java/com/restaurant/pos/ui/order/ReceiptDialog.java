@@ -6,8 +6,10 @@ import com.restaurant.pos.model.CheckoutResult;
 import com.restaurant.pos.model.Order;
 import com.restaurant.pos.model.Payment;
 import com.restaurant.pos.service.ReceiptFormatter;
+import com.restaurant.pos.ui.components.InputFilters;
 import com.restaurant.pos.ui.theme.AppTheme;
 import com.restaurant.pos.ui.theme.Icons;
+import com.restaurant.pos.util.PdfTextSanitizer;
 import net.miginfocom.swing.MigLayout;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -16,8 +18,9 @@ import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 
+import javax.print.PrintService;
+import javax.print.PrintServiceLookup;
 import javax.swing.BorderFactory;
-import javax.swing.JButton;
 import javax.swing.JDialog;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
@@ -27,7 +30,6 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.Color;
-import java.awt.Cursor;
 import java.awt.Font;
 import java.awt.Frame;
 import java.awt.Insets;
@@ -48,12 +50,13 @@ public final class ReceiptDialog extends JDialog {
     }
 
     public ReceiptDialog(Frame owner, AppContext context, Order order, Payment payment) {
-        super(owner, "Receipt Preview - Order #" + order.orderNumber(), true);
+        super(owner, "Receipt for order #" + order.orderNumber(), true);
         this.context = context;
         this.order = order;
         this.payment = payment;
 
         setContentPane(buildContent());
+        InputFilters.bindEscapeToDispose(this);
         pack();
         setLocationRelativeTo(owner);
         setResizable(false);
@@ -63,7 +66,7 @@ public final class ReceiptDialog extends JDialog {
         JPanel panel = new JPanel(new MigLayout("insets 20, wrap 1, fill", "[440!]"));
         panel.setBackground(AppTheme.CARD);
 
-        JLabel title = new JLabel("Order Receipt #" + order.orderNumber());
+        JLabel title = new JLabel("Receipt for order #" + order.orderNumber());
         title.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_PAGE_TITLE));
         title.setForeground(AppTheme.TEXT_PRIMARY);
         panel.add(title, "gapbottom 12");
@@ -107,17 +110,41 @@ public final class ReceiptDialog extends JDialog {
 
     private void printReceipt() {
         try {
-            receiptArea.print();
+            BusinessSettings settings = context.settingsService().load();
+            PrintService matchingService = findPrintService(settings.printerName());
+            if (matchingService != null) {
+                receiptArea.print(null, null, true, matchingService, null, true);
+            } else {
+                receiptArea.print();
+            }
         } catch (PrinterException ex) {
-            JOptionPane.showMessageDialog(this, "Print failed: " + ex.getMessage(),
-                    "Print Error", JOptionPane.ERROR_MESSAGE);
+            JOptionPane.showMessageDialog(this,
+                    "Could not print the receipt. " + InputFilters.safeErrorMessage(ex, "Printer error."),
+                    "Could not print", JOptionPane.ERROR_MESSAGE);
         }
+    }
+
+    private static PrintService findPrintService(String printerName) {
+        if (printerName == null || printerName.isBlank()) {
+            return null;
+        }
+        String target = printerName.trim();
+        PrintService[] services = PrintServiceLookup.lookupPrintServices(null, null);
+        if (services == null) {
+            return null;
+        }
+        for (PrintService service : services) {
+            if (target.equalsIgnoreCase(service.getName())) {
+                return service;
+            }
+        }
+        return null;
     }
 
     private void exportPdf() {
         JFileChooser chooser = new JFileChooser();
-        chooser.setDialogTitle("Export Receipt as PDF");
-        chooser.setFileFilter(new FileNameExtensionFilter("PDF Files", "pdf"));
+        chooser.setDialogTitle("Save receipt as PDF");
+        chooser.setFileFilter(new FileNameExtensionFilter("PDF files", "pdf"));
         chooser.setSelectedFile(new File("receipt-" + order.orderNumber() + ".pdf"));
 
         if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
@@ -128,48 +155,86 @@ public final class ReceiptDialog extends JDialog {
         if (!file.getName().toLowerCase().endsWith(".pdf")) {
             file = new File(file.getAbsolutePath() + ".pdf");
         }
+        if (file.exists()) {
+            int choice = JOptionPane.showConfirmDialog(this,
+                    "File '" + file.getName() + "' already exists. Replace it?",
+                    "Confirm overwrite",
+                    JOptionPane.YES_NO_OPTION,
+                    JOptionPane.WARNING_MESSAGE);
+            if (choice != JOptionPane.YES_OPTION) {
+                return;
+            }
+        }
 
         try {
             writePdf(file);
             JOptionPane.showMessageDialog(this, "PDF saved to:\n" + file.getAbsolutePath(),
-                    "Export Successful", JOptionPane.INFORMATION_MESSAGE);
-        } catch (IOException ex) {
-            JOptionPane.showMessageDialog(this, "PDF export failed: " + ex.getMessage(),
-                    "Export Error", JOptionPane.ERROR_MESSAGE);
+                    "PDF saved", JOptionPane.INFORMATION_MESSAGE);
+        } catch (IOException | IllegalArgumentException ex) {
+            JOptionPane.showMessageDialog(this,
+                    "Could not save the PDF. " + InputFilters.safeErrorMessage(ex, "Unexpected error."),
+                    "Could not save PDF", JOptionPane.ERROR_MESSAGE);
         }
     }
 
-    private void writePdf(File file) throws IOException {
+    void writePdf(File file) throws IOException {
+        writeReceiptPdf(buildReceiptText(), file);
+    }
+
+    public static void writeReceiptPdf(String receiptText, File file) throws IOException {
         PDType1Font fontRegular = new PDType1Font(Standard14Fonts.FontName.COURIER);
         PDType1Font fontBold = new PDType1Font(Standard14Fonts.FontName.COURIER_BOLD);
 
         try (PDDocument doc = new PDDocument()) {
+            float margin = 70f;
+            float leading = 14f;
+
             PDPage page = new PDPage(PDRectangle.A4);
             doc.addPage(page);
+            float yStart = page.getMediaBox().getHeight() - margin;
+            float y = yStart;
 
-            try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
-                float margin = 70;
-                float yStart = page.getMediaBox().getHeight() - margin;
-                float leading = 14f;
-
+            PDPageContentStream cs = new PDPageContentStream(doc, page);
+            try {
                 cs.beginText();
                 cs.setFont(fontBold, 10);
                 cs.setLeading(leading);
                 cs.newLineAtOffset(margin, yStart);
 
-                String[] lines = buildReceiptText().split("\n");
+                String[] lines = (receiptText == null ? "" : receiptText).split("\\r?\\n");
                 for (String line : lines) {
-                    if (line.contains("TOTAL") || line.contains("Order #") || line.contains("===")) {
+                    if (y < margin) {
+                        cs.endText();
+                        cs.close();
+                        cs = null;
+
+                        page = new PDPage(PDRectangle.A4);
+                        doc.addPage(page);
+                        yStart = page.getMediaBox().getHeight() - margin;
+                        y = yStart;
+
+                        cs = new PDPageContentStream(doc, page);
+                        cs.beginText();
+                        cs.setLeading(leading);
+                        cs.newLineAtOffset(margin, yStart);
+                    }
+
+                    String safeLine = PdfTextSanitizer.sanitize(line);
+                    if (safeLine.contains("TOTAL") || safeLine.contains("Order #") || safeLine.contains("===")) {
                         cs.setFont(fontBold, 10);
                     } else {
                         cs.setFont(fontRegular, 10);
                     }
-                    String safeLine = line.replace("\u20B1", "PHP ").replace("₱", "PHP ");
                     cs.showText(safeLine);
                     cs.newLine();
+                    y -= leading;
                 }
 
                 cs.endText();
+            } finally {
+                if (cs != null) {
+                    cs.close();
+                }
             }
 
             doc.save(file);

@@ -7,19 +7,25 @@ import com.restaurant.pos.model.CheckoutResult;
 import com.restaurant.pos.model.Money;
 import com.restaurant.pos.model.PaymentMethod;
 import com.restaurant.pos.service.OrderTotals;
+import com.restaurant.pos.ui.components.InputFilters;
 import com.restaurant.pos.ui.components.PrimaryButton;
 import com.restaurant.pos.ui.components.SecondaryButton;
-import com.restaurant.pos.ui.format.MoneyFormatter;
+import com.restaurant.pos.ui.components.SquirclePanel;
 import com.restaurant.pos.ui.theme.AppTheme;
 import com.restaurant.pos.ui.theme.Icons;
+import com.restaurant.pos.ui.theme.Squircle;
+import com.restaurant.pos.util.MoneyFormatter;
 import net.miginfocom.swing.MigLayout;
 
+import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
+import javax.swing.KeyStroke;
 import javax.swing.SwingConstants;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -28,8 +34,9 @@ import java.awt.Font;
 import java.awt.Frame;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.Insets;
 import java.awt.RenderingHints;
-import java.awt.event.KeyAdapter;
+import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.List;
@@ -47,18 +54,20 @@ final class PaymentDialog extends JDialog {
 
     private PaymentMethod selectedMethod = PaymentMethod.CASH;
     private final List<MethodCardButton> methodButtons = new ArrayList<>();
+    private final List<JButton> cashOnlyButtons = new ArrayList<>();
 
     private final JTextField tenderedField = new JTextField(14);
-    private final JLabel changeLabel = new JLabel("Enter amount or choose quick preset");
+    private final JLabel changeLabel = new JLabel("Enter the cash received or choose an amount.");
     private final JLabel errorLabel = new JLabel(" ");
-    private final JPanel changeCard = new JPanel(new BorderLayout(8, 0));
+    private final JPanel changeCard = new SquirclePanel(new BorderLayout(8, 0));
 
     private final StringBuilder digits = new StringBuilder();
+    private PrimaryButton confirmBtn;
     private CheckoutResult result;
 
     PaymentDialog(Frame owner, AppContext context, Cart cart, OrderTotals totals,
                   long cashierId, String cashierName) {
-        super(owner, "Process Payment", true);
+        super(owner, "Take payment", true);
         this.context = context;
         this.cart = cart;
         this.totals = totals;
@@ -79,18 +88,26 @@ final class PaymentDialog extends JDialog {
     }
 
     private void setupShortcuts() {
-        tenderedField.addKeyListener(new KeyAdapter() {
+        var inputMap = getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
+        var actionMap = getRootPane().getActionMap();
+
+        InputFilters.bindEscapeToDispose(this);
+        bindKey(inputMap, actionMap, KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SPACE, 0), "backspace", this::onBackspace);
+        bindKey(inputMap, actionMap, KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "clear", this::onClearAll);
+        for (int i = 0; i <= 9; i++) {
+            final char digit = (char) ('0' + i);
+            bindKey(inputMap, actionMap, KeyStroke.getKeyStroke(digit), "digit_" + i, () -> appendDigit(digit));
+            bindKey(inputMap, actionMap, KeyStroke.getKeyStroke(KeyEvent.VK_NUMPAD0 + i, 0), "numpad_" + i, () -> appendDigit(digit));
+        }
+    }
+
+    private static void bindKey(javax.swing.InputMap inputMap, javax.swing.ActionMap actionMap,
+                                KeyStroke key, String name, Runnable action) {
+        inputMap.put(key, name);
+        actionMap.put(name, new AbstractAction() {
             @Override
-            public void keyPressed(KeyEvent e) {
-                if (e.getKeyCode() == KeyEvent.VK_ESCAPE) {
-                    dispose();
-                } else if (e.getKeyCode() == KeyEvent.VK_ENTER) {
-                    attemptCheckout();
-                } else if (e.getKeyCode() == KeyEvent.VK_BACK_SPACE) {
-                    onBackspace();
-                } else if (e.getKeyChar() >= '0' && e.getKeyChar() <= '9') {
-                    appendDigit(e.getKeyChar());
-                }
+            public void actionPerformed(ActionEvent e) {
+                action.run();
             }
         });
     }
@@ -100,19 +117,20 @@ final class PaymentDialog extends JDialog {
         root.setBackground(AppTheme.CARD);
         root.setBorder(BorderFactory.createEmptyBorder(22, 24, 22, 24));
 
-        JPanel headerPanel = new JPanel(new BorderLayout());
+        JPanel headerPanel = new JPanel(new MigLayout("insets 0, fillx", "[grow][]"));
         headerPanel.setOpaque(false);
 
-        JLabel title = new JLabel("Payment Checkout");
+        JLabel title = new JLabel("Take payment");
         title.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_PAGE_TITLE));
         title.setForeground(AppTheme.TEXT_PRIMARY);
 
         JLabel cashierInfo = new JLabel("Cashier: " + cashierName);
         cashierInfo.setFont(AppTheme.captionFont());
         cashierInfo.setForeground(AppTheme.TEXT_MUTED);
+        cashierInfo.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 4));
 
-        headerPanel.add(title, BorderLayout.WEST);
-        headerPanel.add(cashierInfo, BorderLayout.EAST);
+        headerPanel.add(title, "growx");
+        headerPanel.add(cashierInfo, "align right");
         root.add(headerPanel, BorderLayout.NORTH);
 
         JPanel splitPane = new JPanel(new MigLayout("insets 0, fill", "[250!]18[390!]", "[grow, fill]"));
@@ -125,13 +143,14 @@ final class PaymentDialog extends JDialog {
         JPanel footerBar = new JPanel(new MigLayout("insets 14 0 0 0, fillx", "[250!]18[390!]"));
         footerBar.setOpaque(false);
 
-        SecondaryButton cancelBtn = new SecondaryButton("Cancel (Esc)");
+        SecondaryButton cancelBtn = new SecondaryButton("Cancel");
         cancelBtn.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_BODY));
         cancelBtn.addActionListener(e -> dispose());
 
-        PrimaryButton confirmBtn = new PrimaryButton("Complete Payment (Enter)", Icons.check(Color.WHITE, 18));
+        confirmBtn = new PrimaryButton("Record payment", Icons.check(Color.WHITE, 18));
         confirmBtn.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_BODY));
         confirmBtn.addActionListener(e -> attemptCheckout());
+        getRootPane().setDefaultButton(confirmBtn);
 
         footerBar.add(cancelBtn, "growx, h " + BUTTON_HEIGHT + "!");
         footerBar.add(confirmBtn, "growx, h " + BUTTON_HEIGHT + "!");
@@ -144,32 +163,34 @@ final class PaymentDialog extends JDialog {
         JPanel panel = new JPanel(new MigLayout("insets 0, fillx, wrap 1"));
         panel.setOpaque(false);
 
-        JPanel orderCard = new JPanel(new MigLayout("insets 14 14 14 14, fillx, wrap 2", "[grow][right]"));
+        JPanel orderCard = new SquirclePanel(new MigLayout("insets 14 14 14 14, fillx, wrap 2", "[grow][right]"));
         orderCard.setBackground(AppTheme.BACKGROUND);
         orderCard.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(AppTheme.BORDER, 1),
+                Squircle.border(AppTheme.BORDER, Squircle.PANEL_RADIUS),
                 BorderFactory.createEmptyBorder(0, 0, 0, 0)));
 
-        JLabel summaryTitle = new JLabel("ORDER SUMMARY");
+        JLabel summaryTitle = new JLabel("Order summary");
         summaryTitle.setFont(AppTheme.titleFont(11));
         summaryTitle.setForeground(AppTheme.TEXT_MUTED);
         orderCard.add(summaryTitle, "span 2, gapbottom 8");
 
         int totalItems = cart.lines().stream().mapToInt(com.restaurant.pos.model.CartLine::quantity).sum();
-        addSummaryRow(orderCard, "Items Count:", totalItems + " (" + cart.lineCount() + " lines)");
-        addSummaryRow(orderCard, "Subtotal:", MoneyFormatter.format(totals.subtotal()));
-        addSummaryRow(orderCard, "VAT (12%):", MoneyFormatter.format(totals.vat()));
+        addSummaryRow(orderCard, "Items", Integer.toString(totalItems));
+        addSummaryRow(orderCard, "Subtotal", MoneyFormatter.format(totals.subtotal()));
+        String vatRate = totals.vatRatePercent().stripTrailingZeros().toPlainString();
+        addSummaryRow(orderCard, "VAT (" + vatRate + "%)", MoneyFormatter.format(totals.vat()));
 
         if (totals.discount().isPositive()) {
-            addSummaryRow(orderCard, "Discount:", "- " + MoneyFormatter.format(totals.discount()));
+            addSummaryRow(orderCard, "Discount", "- " + MoneyFormatter.format(totals.discount()));
         }
 
-        JPanel totalBadge = new JPanel(new MigLayout("insets 10 12 10 12, fillx", "[grow][right]"));
+        JPanel totalBadge = new SquirclePanel(new MigLayout("insets 10 12 10 12, fillx", "[grow][right]"));
+        totalBadge.setBorder(BorderFactory.createEmptyBorder());
         totalBadge.setBackground(AppTheme.PRIMARY);
 
-        JLabel totalTextLabel = new JLabel("TOTAL DUE");
-        totalTextLabel.setFont(AppTheme.titleFont(10));
-        totalTextLabel.setForeground(Color.decode("#94A3B8"));
+        JLabel totalTextLabel = new JLabel("Total due");
+        totalTextLabel.setFont(AppTheme.boldBodyFont());
+        totalTextLabel.setForeground(Color.WHITE);
 
         JLabel totalValLabel = new JLabel(MoneyFormatter.format(totals.totalDue()));
         totalValLabel.setFont(AppTheme.titleFont(16));
@@ -181,14 +202,14 @@ final class PaymentDialog extends JDialog {
         orderCard.add(totalBadge, "span 2, growx, gaptop 10");
         panel.add(orderCard, "growx, gapbottom 14");
 
-        JLabel methodLabel = new JLabel("Payment Method");
+        JLabel methodLabel = new JLabel("Payment method");
         methodLabel.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_TABLE_HEADER));
         methodLabel.setForeground(AppTheme.TEXT_PRIMARY);
         panel.add(methodLabel, "gapbottom 8");
 
-        MethodCardButton cashBtn = new MethodCardButton("Cash", "Currency & Coins", Icons.banknote(AppTheme.TEXT_PRIMARY, 16), PaymentMethod.CASH);
-        MethodCardButton debitBtn = new MethodCardButton("Debit Card", "Swipe / Chip / POS", Icons.creditCard(AppTheme.TEXT_PRIMARY, 16), PaymentMethod.DEBIT_CARD);
-        MethodCardButton creditBtn = new MethodCardButton("Credit Card", "Visa, Mastercard", Icons.creditCard(AppTheme.TEXT_PRIMARY, 16), PaymentMethod.CREDIT_CARD);
+        MethodCardButton cashBtn = new MethodCardButton("Cash", "Pay with cash", Icons.banknote(AppTheme.TEXT_PRIMARY, 16), PaymentMethod.CASH);
+        MethodCardButton debitBtn = new MethodCardButton("Debit card", "Use the card terminal", Icons.creditCard(AppTheme.TEXT_PRIMARY, 16), PaymentMethod.DEBIT_CARD);
+        MethodCardButton creditBtn = new MethodCardButton("Credit card", "Use the card terminal", Icons.creditCard(AppTheme.TEXT_PRIMARY, 16), PaymentMethod.CREDIT_CARD);
 
         methodButtons.add(cashBtn);
         methodButtons.add(debitBtn);
@@ -211,8 +232,9 @@ final class PaymentDialog extends JDialog {
         JLabel v = new JLabel(value);
         v.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_BODY));
         v.setForeground(AppTheme.TEXT_PRIMARY);
+        v.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 4));
 
-        panel.add(l, "gapbottom 5");
+        panel.add(l, "gapbottom 5, growx");
         panel.add(v, "gapbottom 5");
     }
 
@@ -220,19 +242,18 @@ final class PaymentDialog extends JDialog {
         JPanel panel = new JPanel(new MigLayout("insets 0, fillx, wrap 1"));
         panel.setOpaque(false);
 
-        JLabel tenderedLabel = new JLabel("Amount Tendered (₱)");
+        JLabel tenderedLabel = new JLabel("Amount received (₱)");
         tenderedLabel.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_TABLE_HEADER));
         tenderedLabel.setForeground(AppTheme.TEXT_PRIMARY);
-        panel.add(tenderedLabel, "gapbottom 4");
+        tenderedLabel.setLabelFor(tenderedField);
+        panel.add(tenderedLabel, "growx, gapbottom 4");
 
         tenderedField.setFont(AppTheme.titleFont(24));
         tenderedField.setHorizontalAlignment(SwingConstants.RIGHT);
         tenderedField.setEditable(false);
         tenderedField.setBackground(AppTheme.BACKGROUND);
         tenderedField.setForeground(AppTheme.TEXT_PRIMARY);
-        tenderedField.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(AppTheme.BORDER, 1),
-                BorderFactory.createEmptyBorder(4, 16, 4, 16)));
+        tenderedField.setMargin(new Insets(4, 16, 4, 16));
         tenderedField.setFocusable(true);
         panel.add(tenderedField, "growx, h " + INPUT_HEIGHT + "!, gapbottom 10");
 
@@ -248,6 +269,10 @@ final class PaymentDialog extends JDialog {
         JButton p1000Btn = createPresetBtn("₱ 1,000");
         p1000Btn.addActionListener(e -> setAmount(Money.of(1000)));
 
+        cashOnlyButtons.add(exactBtn);
+        cashOnlyButtons.add(p500Btn);
+        cashOnlyButtons.add(p1000Btn);
+
         presetPanel.add(exactBtn, "growx, h 36!");
         presetPanel.add(p500Btn, "growx, h 36!");
         presetPanel.add(p1000Btn, "growx, h 36!");
@@ -255,10 +280,9 @@ final class PaymentDialog extends JDialog {
 
         panel.add(buildNumpad(), "growx, gapbottom 10");
 
-        changeCard.setOpaque(true);
         changeCard.setBackground(AppTheme.BACKGROUND);
         changeCard.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(AppTheme.BORDER, 1),
+                Squircle.border(AppTheme.BORDER, Squircle.PANEL_RADIUS),
                 BorderFactory.createEmptyBorder(10, 14, 10, 14)));
 
         changeLabel.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_BODY));
@@ -276,24 +300,10 @@ final class PaymentDialog extends JDialog {
     }
 
     private JButton createPresetBtn(String label) {
-        JButton btn = new JButton(label) {
-            @Override
-            protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(AppTheme.CARD);
-                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 6, 6);
-                g2.setColor(AppTheme.BORDER);
-                g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 6, 6);
-                g2.dispose();
-                super.paintComponent(g);
-            }
-        };
+        JButton btn = new JButton(label);
         btn.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_BODY));
         btn.setForeground(AppTheme.TEXT_PRIMARY);
         btn.setFocusPainted(false);
-        btn.setContentAreaFilled(false);
-        btn.setOpaque(false);
         btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         return btn;
     }
@@ -312,23 +322,9 @@ final class PaymentDialog extends JDialog {
         String[] keys = {"7", "8", "9", "4", "5", "6", "1", "2", "3", "C", "0", "BKSP"};
 
         for (String key : keys) {
-            JButton btn = new JButton() {
-                @Override
-                protected void paintComponent(Graphics g) {
-                    Graphics2D g2 = (Graphics2D) g.create();
-                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                    g2.setColor(AppTheme.CARD);
-                    g2.fillRoundRect(0, 0, getWidth(), getHeight(), 8, 8);
-                    g2.setColor(AppTheme.BORDER);
-                    g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 8, 8);
-                    g2.dispose();
-                    super.paintComponent(g);
-                }
-            };
+            JButton btn = new JButton();
             btn.setFont(padFont);
             btn.setFocusPainted(false);
-            btn.setContentAreaFilled(false);
-            btn.setOpaque(false);
             btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 
             if ("C".equals(key)) {
@@ -344,6 +340,7 @@ final class PaymentDialog extends JDialog {
                 btn.addActionListener(e -> appendDigit(key.charAt(0)));
             }
 
+            cashOnlyButtons.add(btn);
             pad.add(btn, "h " + padBtnHeight + "!");
         }
 
@@ -351,6 +348,10 @@ final class PaymentDialog extends JDialog {
     }
 
     private void appendDigit(char digit) {
+        if (selectedMethod != PaymentMethod.CASH) {
+            return;
+        }
+        errorLabel.setText(" ");
         if (digits.length() == 0 && digit == '0') {
             return;
         }
@@ -362,6 +363,9 @@ final class PaymentDialog extends JDialog {
     }
 
     private void onBackspace() {
+        if (selectedMethod != PaymentMethod.CASH) {
+            return;
+        }
         if (digits.length() > 0) {
             digits.deleteCharAt(digits.length() - 1);
             updateDisplayFromDigits();
@@ -369,15 +373,28 @@ final class PaymentDialog extends JDialog {
     }
 
     private void onClearAll() {
+        if (selectedMethod != PaymentMethod.CASH) {
+            return;
+        }
         digits.setLength(0);
         updateDisplayFromDigits();
     }
 
     private void setAmount(Money money) {
         digits.setLength(0);
-        long minorUnits = money.toMinorUnits();
-        if (minorUnits > 0) {
-            digits.append(minorUnits);
+        try {
+            long minorUnits = money.toMinorUnits();
+            if (minorUnits > 0) {
+                String text = Long.toString(minorUnits);
+                if (text.length() <= 12) {
+                    digits.append(text);
+                } else {
+                    errorLabel.setText("Amount exceeds supported cash entry limit.");
+                }
+            }
+        } catch (ArithmeticException ex) {
+            errorLabel.setText("Amount exceeds supported cash entry limit.");
+            return;
         }
         updateDisplayFromDigits();
     }
@@ -385,75 +402,97 @@ final class PaymentDialog extends JDialog {
     private void updateDisplayFromDigits() {
         errorLabel.setText(" ");
 
-        Money currentMoney;
-        if (digits.length() == 0) {
-            currentMoney = Money.ZERO;
-        } else {
-            long minorUnits = Long.parseLong(digits.toString());
-            currentMoney = Money.ofMinorUnits(minorUnits);
+        if (selectedMethod != PaymentMethod.CASH) {
+            tenderedField.setText(MoneyFormatter.formatPlain(totals.totalDue()));
+            changeLabel.setText("Card payment: exact amount charged.");
+            changeLabel.setForeground(AppTheme.TEXT_SECONDARY);
+            changeCard.setBackground(AppTheme.BACKGROUND);
+            changeCard.setBorder(BorderFactory.createCompoundBorder(
+                    Squircle.border(AppTheme.BORDER, Squircle.PANEL_RADIUS),
+                    BorderFactory.createEmptyBorder(10, 14, 10, 14)));
+            return;
         }
 
+        Money currentMoney = getCashBufferAmount();
         tenderedField.setText(MoneyFormatter.formatPlain(currentMoney));
 
-        if (!currentMoney.isZero() && currentMoney.compareTo(totals.totalDue()) >= 0) {
+        if ((totals.totalDue().isZero() || !currentMoney.isZero()) && currentMoney.compareTo(totals.totalDue()) >= 0) {
             Money change = currentMoney.subtract(totals.totalDue());
-            changeLabel.setText("Change Due: " + MoneyFormatter.format(change));
+            changeLabel.setText("Change to give: " + MoneyFormatter.format(change));
             changeLabel.setForeground(AppTheme.SUCCESS);
             changeCard.setBackground(AppTheme.SUCCESS_BG);
             changeCard.setBorder(BorderFactory.createCompoundBorder(
-                    BorderFactory.createLineBorder(AppTheme.SUCCESS_BORDER, 1),
+                    Squircle.border(AppTheme.SUCCESS_BORDER, Squircle.PANEL_RADIUS),
                     BorderFactory.createEmptyBorder(10, 14, 10, 14)));
         } else {
-            changeLabel.setText("Enter amount or choose quick preset");
+            changeLabel.setText("Enter the cash received or choose an amount.");
             changeLabel.setForeground(AppTheme.TEXT_MUTED);
             changeCard.setBackground(AppTheme.BACKGROUND);
             changeCard.setBorder(BorderFactory.createCompoundBorder(
-                    BorderFactory.createLineBorder(AppTheme.BORDER, 1),
+                    Squircle.border(AppTheme.BORDER, Squircle.PANEL_RADIUS),
                     BorderFactory.createEmptyBorder(10, 14, 10, 14)));
+        }
+    }
+
+    private Money getCashBufferAmount() {
+        if (digits.length() == 0) {
+            return Money.ZERO;
+        }
+        try {
+            long minorUnits = Long.parseLong(digits.toString());
+            return Money.ofMinorUnits(minorUnits);
+        } catch (NumberFormatException ex) {
+            return Money.ZERO;
         }
     }
 
     private Money getTenderedAmount() {
-        if (digits.length() == 0) return Money.ZERO;
-        long minorUnits = Long.parseLong(digits.toString());
-        return Money.ofMinorUnits(minorUnits);
+        if (selectedMethod != PaymentMethod.CASH) {
+            return totals.totalDue();
+        }
+        return getCashBufferAmount();
     }
 
     private void attemptCheckout() {
+        confirmBtn.setEnabled(false);
         errorLabel.setText(" ");
 
-        Money amountTendered = getTenderedAmount();
-
-        if (amountTendered.isZero() || amountTendered.isNegative()) {
-            errorLabel.setText("Enter the amount tendered.");
-            return;
-        }
-
         try {
-            Money change = context.orderService().calculateChange(totals.totalDue(), amountTendered);
-            changeLabel.setText("Change Due: " + MoneyFormatter.format(change));
-        } catch (InsufficientPaymentException ex) {
-            errorLabel.setText("Insufficient. Minimum: " + MoneyFormatter.format(ex.amountDue()));
-            return;
-        }
+            Money amountTendered = getTenderedAmount();
 
-        result = context.orderService().checkout(cart, cashierId, cashierName, selectedMethod(), amountTendered);
-        dispose();
+            if (totals.totalDue().isPositive() && (amountTendered.isZero() || amountTendered.isNegative())) {
+                errorLabel.setText("Enter the amount received.");
+                return;
+            }
+            if (amountTendered.isNegative()) {
+                errorLabel.setText("Enter the amount received.");
+                return;
+            }
+
+            if (selectedMethod() == PaymentMethod.CASH) {
+                Money change = context.orderService().calculateChange(totals.totalDue(), amountTendered);
+                changeLabel.setText("Change to give: " + MoneyFormatter.format(change));
+            }
+            result = context.orderService().checkout(cart, cashierId, cashierName, selectedMethod(), amountTendered);
+            dispose();
+        } catch (InsufficientPaymentException ex) {
+            errorLabel.setText("Amount received is too low. Total due: " + MoneyFormatter.format(ex.amountDue()));
+        } catch (ArithmeticException ex) {
+            errorLabel.setText("Amount exceeds maximum supported total.");
+        } catch (RuntimeException ex) {
+            errorLabel.setText("Could not record payment: " + InputFilters.safeErrorMessage(ex, "Unexpected error."));
+        } finally {
+            if (result == null) {
+                confirmBtn.setEnabled(true);
+            }
+        }
     }
 
     private final class MethodCardButton extends JButton {
-        private final String titleText;
-        private final String subtitleText;
-        private final javax.swing.Icon cardIcon;
-        private final PaymentMethod method;
         private boolean isSelectedMethod = false;
 
         MethodCardButton(String title, String subtitle, javax.swing.Icon icon, PaymentMethod method) {
             super();
-            this.titleText = title;
-            this.subtitleText = subtitle;
-            this.cardIcon = icon;
-            this.method = method;
 
             setLayout(new BorderLayout(10, 0));
             setBorder(BorderFactory.createEmptyBorder(4, 12, 4, 12));
@@ -485,9 +524,11 @@ final class PaymentDialog extends JDialog {
                     b.setSelectedMethod(b == this);
                 }
                 selectedMethod = method;
-                if (method != PaymentMethod.CASH) {
-                    setAmount(totals.totalDue());
+                boolean isCash = method == PaymentMethod.CASH;
+                for (JButton btn : cashOnlyButtons) {
+                    btn.setEnabled(isCash);
                 }
+                updateDisplayFromDigits();
             });
         }
 
@@ -504,17 +545,10 @@ final class PaymentDialog extends JDialog {
             int w = getWidth();
             int h = getHeight();
 
-            if (isSelectedMethod) {
-                g2.setColor(AppTheme.ACCENT_SUBTLE);
-                g2.fillRoundRect(0, 0, w, h, 6, 6);
-                g2.setColor(AppTheme.ACCENT);
-                g2.drawRoundRect(0, 0, w - 1, h - 1, 6, 6);
-            } else {
-                g2.setColor(AppTheme.CARD);
-                g2.fillRoundRect(0, 0, w, h, 6, 6);
-                g2.setColor(AppTheme.BORDER);
-                g2.drawRoundRect(0, 0, w - 1, h - 1, 6, 6);
-            }
+            Color fill = isSelectedMethod ? AppTheme.ACCENT_SUBTLE : AppTheme.CARD;
+            Color outline = isSelectedMethod || hasFocus() ? AppTheme.ACCENT : AppTheme.BORDER;
+            Squircle.fill(g2, 0, 0, w, h, Squircle.CONTROL_RADIUS, fill);
+            Squircle.border(outline, Squircle.CONTROL_RADIUS).paintBorder(this, g2, 0, 0, w, h);
 
             g2.dispose();
             super.paintComponent(g);
