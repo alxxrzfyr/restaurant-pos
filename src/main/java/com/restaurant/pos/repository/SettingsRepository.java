@@ -10,4 +10,6 @@ public interface SettingsRepository {
     Map<String, String> getAll();
 
     void set(String key, String value);
+
+    void setAll(Map<String, String> entries);
 }

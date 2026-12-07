@@ -40,6 +40,7 @@ public final class SqlitePaymentRepository implements PaymentRepository {
                 .method(PaymentMethod.valueOf(rs.getString("method")))
                 .amountTendered(Money.ofMinorUnits(rs.getLong("amount_tendered_minor")))
                 .changeGiven(Money.ofMinorUnits(rs.getLong("change_given_minor")))
+                .referenceNumber(rs.getString("reference_number"))
                 .paidAt(Instant.ofEpochMilli(rs.getLong("paid_at_epoch_ms")))
                 .build();
     }

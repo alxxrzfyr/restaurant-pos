@@ -103,7 +103,11 @@ public final class SqliteMenuItemRepository implements MenuItemRepository {
                 JdbcUtil.setNullableString(stmt, 6, item.imagePath());
                 stmt.setLong(7, System.currentTimeMillis());
                 stmt.setLong(8, item.id());
-                return stmt.executeUpdate();
+                int updated = stmt.executeUpdate();
+                if (updated == 0) {
+                    throw new IllegalArgumentException("Menu item not found");
+                }
+                return updated;
             }
         });
     }
@@ -116,7 +120,11 @@ public final class SqliteMenuItemRepository implements MenuItemRepository {
                 stmt.setInt(1, available ? 1 : 0);
                 stmt.setLong(2, System.currentTimeMillis());
                 stmt.setLong(3, id);
-                return stmt.executeUpdate();
+                int updated = stmt.executeUpdate();
+                if (updated == 0) {
+                    throw new IllegalArgumentException("Menu item not found");
+                }
+                return updated;
             }
         });
     }

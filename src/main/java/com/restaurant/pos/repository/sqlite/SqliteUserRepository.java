@@ -38,7 +38,7 @@ public final class SqliteUserRepository implements UserRepository {
     public Optional<User> findByUsername(String username) {
         return connectionManager.execute(connection -> {
             try (PreparedStatement stmt = connection.prepareStatement(
-                    "SELECT * FROM users WHERE username = ?")) {
+                    "SELECT * FROM users WHERE LOWER(username) = LOWER(?)")) {
                 stmt.setString(1, username);
                 try (ResultSet rs = stmt.executeQuery()) {
                     return rs.next() ? Optional.of(mapRow(rs)) : Optional.empty();
@@ -110,7 +110,11 @@ public final class SqliteUserRepository implements UserRepository {
                 stmt.setInt(9, user.requiresPasswordChange() ? 1 : 0);
                 stmt.setLong(10, System.currentTimeMillis());
                 stmt.setLong(11, user.id());
-                return stmt.executeUpdate();
+                int updated = stmt.executeUpdate();
+                if (updated == 0) {
+                    throw new IllegalArgumentException("User not found");
+                }
+                return updated;
             }
         });
     }

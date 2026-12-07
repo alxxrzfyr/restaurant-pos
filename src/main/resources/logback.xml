@@ -21,7 +21,6 @@
         </encoder>
     </appender>
 
-    <!-- Dedicated audit trail file, separate from application logs, per PRD Section 13. -->
     <appender name="AUDIT_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
         <file>${LOG_DIR}/audit.log</file>
         <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
@@ -38,7 +37,6 @@
         <appender-ref ref="CONSOLE" />
     </logger>
 
-    <!-- Quiet down noisy third-party libraries; keep our own code at INFO. -->
     <logger name="com.zaxxer.hikari" level="WARN" />
     <logger name="org.flywaydb" level="INFO" />
 

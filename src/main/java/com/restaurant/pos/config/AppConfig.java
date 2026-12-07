@@ -67,10 +67,6 @@ public final class AppConfig {
         return resolveString("app.version", "APP_VERSION", "1.0.0");
     }
 
-    public String appTimezone() {
-        return resolveString("app.timezone", "APP_TIMEZONE", "Asia/Manila");
-    }
-
     private String resolveString(String key, String envKey, String defaultValue) {
         String sysProp = System.getProperty(key);
         if (sysProp != null && !sysProp.isBlank()) {

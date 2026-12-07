@@ -18,13 +18,17 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.StringJoiner;
 
 public final class SqliteOrderRepository implements OrderRepository {
 
     private static final String SELECT_ORDER_WITH_CASHIER =
             "SELECT o.*, u.display_name AS cashier_name FROM orders o JOIN users u ON o.cashier_id = u.id";
+    private static final int LINE_ITEM_BATCH_SIZE = 500;
 
     private final ConnectionManager connectionManager;
 
@@ -49,6 +53,9 @@ public final class SqliteOrderRepository implements OrderRepository {
 
     @Override
     public CheckoutResult placeOrder(Order order, Payment payment) {
+        if (order == null || order.lineItems().isEmpty()) {
+            throw new IllegalArgumentException("Order must contain at least one line item.");
+        }
         return connectionManager.inTransaction(connection -> {
             long orderId = insertOrder(connection, order);
             insertLineItems(connection, orderId, order.lineItems());
@@ -65,71 +72,117 @@ public final class SqliteOrderRepository implements OrderRepository {
         connectionManager.execute(connection -> {
             try (PreparedStatement stmt = connection.prepareStatement(
                     "UPDATE orders SET status = ?, voided_at_epoch_ms = ?, voided_by_user_id = ?, void_reason = ? "
-                            + "WHERE id = ?")) {
+                            + "WHERE id = ? AND status = 'PAID'")) {
                 stmt.setString(1, OrderStatus.VOIDED.name());
                 stmt.setLong(2, voidedAt.toEpochMilli());
                 stmt.setLong(3, voidedByUserId);
                 stmt.setString(4, reason);
                 stmt.setLong(5, orderId);
-                return stmt.executeUpdate();
+                int updated = stmt.executeUpdate();
+                if (updated == 0) {
+                    throw new IllegalStateException("Order cannot be voided");
+                }
+                return updated;
             }
         });
     }
 
     @Override
     public List<Order> findByDateRange(Instant from, Instant to) {
-        return queryOrders(SELECT_ORDER_WITH_CASHIER
-                + " WHERE o.placed_at_epoch_ms >= ? AND o.placed_at_epoch_ms < ? ORDER BY o.placed_at_epoch_ms DESC",
-                from, to);
+        return queryOrdersWithFilters(null, null, from, to);
     }
 
     @Override
     public List<Order> findByCashierAndDateRange(long cashierId, Instant from, Instant to) {
-        return connectionManager.execute(connection -> {
-            try (PreparedStatement stmt = connection.prepareStatement(SELECT_ORDER_WITH_CASHIER
-                    + " WHERE o.cashier_id = ? AND o.placed_at_epoch_ms >= ? AND o.placed_at_epoch_ms < ? "
-                    + "ORDER BY o.placed_at_epoch_ms DESC")) {
-                stmt.setLong(1, cashierId);
-                stmt.setLong(2, from.toEpochMilli());
-                stmt.setLong(3, to.toEpochMilli());
-                return mapOrderList(connection, stmt);
-            }
-        });
+        return queryOrdersWithFilters(cashierId, null, from, to);
     }
 
     @Override
     public List<Order> findByStatusAndDateRange(OrderStatus status, Instant from, Instant to) {
-        return connectionManager.execute(connection -> {
-            try (PreparedStatement stmt = connection.prepareStatement(SELECT_ORDER_WITH_CASHIER
-                    + " WHERE o.status = ? AND o.placed_at_epoch_ms >= ? AND o.placed_at_epoch_ms < ? "
-                    + "ORDER BY o.placed_at_epoch_ms DESC")) {
-                stmt.setString(1, status.name());
-                stmt.setLong(2, from.toEpochMilli());
-                stmt.setLong(3, to.toEpochMilli());
-                return mapOrderList(connection, stmt);
-            }
-        });
+        return queryOrdersWithFilters(null, status, from, to);
     }
 
-    private List<Order> queryOrders(String sql, Instant from, Instant to) {
+    private List<Order> queryOrdersWithFilters(Long cashierId, OrderStatus status, Instant from, Instant to) {
+        StringBuilder sql = new StringBuilder(SELECT_ORDER_WITH_CASHIER);
+        StringJoiner where = new StringJoiner(" AND ", " WHERE ", "");
+        where.setEmptyValue("");
+        List<Object> params = new ArrayList<>(4);
+
+        if (cashierId != null) {
+            where.add("o.cashier_id = ?");
+            params.add(cashierId);
+        }
+        if (status != null) {
+            where.add("o.status = ?");
+            params.add(status.name());
+        }
+        if (from != null) {
+            where.add("o.placed_at_epoch_ms >= ?");
+            params.add(from.toEpochMilli());
+        }
+        if (to != null) {
+            where.add("o.placed_at_epoch_ms < ?");
+            params.add(to.toEpochMilli());
+        }
+        sql.append(where).append(" ORDER BY o.placed_at_epoch_ms DESC");
+
         return connectionManager.execute(connection -> {
-            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
-                stmt.setLong(1, from.toEpochMilli());
-                stmt.setLong(2, to.toEpochMilli());
+            try (PreparedStatement stmt = connection.prepareStatement(sql.toString())) {
+                for (int i = 0; i < params.size(); i++) {
+                    Object p = params.get(i);
+                    if (p instanceof Long l) {
+                        stmt.setLong(i + 1, l);
+                    } else {
+                        stmt.setString(i + 1, p.toString());
+                    }
+                }
                 return mapOrderList(connection, stmt);
             }
         });
     }
 
     private List<Order> mapOrderList(Connection connection, PreparedStatement stmt) throws SQLException {
-        List<Order> orders = new ArrayList<>();
+        List<Order> headerOnly = new ArrayList<>();
+        List<Long> orderIds = new ArrayList<>();
         try (ResultSet rs = stmt.executeQuery()) {
             while (rs.next()) {
                 long orderId = rs.getLong("id");
-                orders.add(mapOrder(rs, findLineItems(connection, orderId)));
+                orderIds.add(orderId);
+                headerOnly.add(mapOrder(rs, List.of()));
             }
         }
+        if (headerOnly.isEmpty()) {
+            return headerOnly;
+        }
+        Map<Long, List<OrderLineItem>> linesByOrder = findLineItemsByOrderIds(connection, orderIds);
+        List<Order> orders = new ArrayList<>(headerOnly.size());
+        for (Order header : headerOnly) {
+            List<OrderLineItem> lines = linesByOrder.getOrDefault(header.id(), List.of());
+            orders.add(header.toBuilder().lineItems(lines).build());
+        }
         return orders;
+    }
+
+    private Map<Long, List<OrderLineItem>> findLineItemsByOrderIds(Connection connection, List<Long> orderIds)
+            throws SQLException {
+        Map<Long, List<OrderLineItem>> byOrder = new LinkedHashMap<>();
+        for (int start = 0; start < orderIds.size(); start += LINE_ITEM_BATCH_SIZE) {
+            List<Long> chunk = orderIds.subList(start, Math.min(orderIds.size(), start + LINE_ITEM_BATCH_SIZE));
+            String placeholders = String.join(",", java.util.Collections.nCopies(chunk.size(), "?"));
+            String sql = "SELECT * FROM order_line_items WHERE order_id IN (" + placeholders + ") ORDER BY id";
+            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+                for (int i = 0; i < chunk.size(); i++) {
+                    stmt.setLong(i + 1, chunk.get(i));
+                }
+                try (ResultSet rs = stmt.executeQuery()) {
+                    while (rs.next()) {
+                        long orderId = rs.getLong("order_id");
+                        byOrder.computeIfAbsent(orderId, k -> new ArrayList<>()).add(mapLineItem(rs));
+                    }
+                }
+            }
+        }
+        return byOrder;
     }
 
     private long insertOrder(Connection connection, Order order) throws SQLException {
@@ -147,7 +200,7 @@ public final class SqliteOrderRepository implements OrderRepository {
             stmt.setString(7, order.vatRatePercent().toPlainString());
             stmt.setLong(8, order.vatAmount().toMinorUnits());
             stmt.setLong(9, order.totalDue().toMinorUnits());
-            stmt.setString(10, OrderStatus.PAID.name());
+            stmt.setString(10, order.status().name());
             stmt.setLong(11, order.placedAt().toEpochMilli());
             stmt.executeUpdate();
 
@@ -176,14 +229,16 @@ public final class SqliteOrderRepository implements OrderRepository {
 
     private long insertPayment(Connection connection, long orderId, Payment payment) throws SQLException {
         try (PreparedStatement stmt = connection.prepareStatement(
-                "INSERT INTO payments (order_id, method, amount_tendered_minor, change_given_minor, paid_at_epoch_ms) "
-                        + "VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO payments (order_id, method, amount_tendered_minor, change_given_minor, "
+                        + "paid_at_epoch_ms, reference_number) "
+                        + "VALUES (?, ?, ?, ?, ?, ?)",
                 Statement.RETURN_GENERATED_KEYS)) {
             stmt.setLong(1, orderId);
             stmt.setString(2, payment.method().name());
             stmt.setLong(3, payment.amountTendered().toMinorUnits());
             stmt.setLong(4, payment.changeGiven().toMinorUnits());
             stmt.setLong(5, payment.paidAt().toEpochMilli());
+            JdbcUtil.setNullableString(stmt, 6, payment.referenceNumber());
             stmt.executeUpdate();
 
             try (ResultSet keys = stmt.getGeneratedKeys()) {
@@ -195,22 +250,26 @@ public final class SqliteOrderRepository implements OrderRepository {
 
     private List<OrderLineItem> findLineItems(Connection connection, long orderId) throws SQLException {
         try (PreparedStatement stmt = connection.prepareStatement(
-                "SELECT * FROM order_line_items WHERE order_id = ?")) {
+                "SELECT * FROM order_line_items WHERE order_id = ? ORDER BY id")) {
             stmt.setLong(1, orderId);
             try (ResultSet rs = stmt.executeQuery()) {
                 List<OrderLineItem> lines = new ArrayList<>();
                 while (rs.next()) {
-                    lines.add(OrderLineItem.builder()
-                            .id(rs.getLong("id"))
-                            .menuItemId(JdbcUtil.getNullableLong(rs, "menu_item_id"))
-                            .itemName(rs.getString("item_name"))
-                            .unitPrice(Money.ofMinorUnits(rs.getLong("unit_price_minor")))
-                            .quantity(rs.getInt("quantity"))
-                            .build());
+                    lines.add(mapLineItem(rs));
                 }
                 return lines;
             }
         }
+    }
+
+    private static OrderLineItem mapLineItem(ResultSet rs) throws SQLException {
+        return OrderLineItem.builder()
+                .id(rs.getLong("id"))
+                .menuItemId(JdbcUtil.getNullableLong(rs, "menu_item_id"))
+                .itemName(rs.getString("item_name"))
+                .unitPrice(Money.ofMinorUnits(rs.getLong("unit_price_minor")))
+                .quantity(rs.getInt("quantity"))
+                .build();
     }
 
     private static Order mapOrder(ResultSet rs, List<OrderLineItem> lineItems) throws SQLException {

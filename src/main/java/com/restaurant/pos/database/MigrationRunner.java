@@ -20,7 +20,6 @@ public final class MigrationRunner {
                 .baselineOnMigrate(true)
                 .load();
 
-        flyway.repair();
         var result = flyway.migrate();
         log.info("Flyway migration complete: {} migration(s) applied", result.migrationsExecuted);
     }

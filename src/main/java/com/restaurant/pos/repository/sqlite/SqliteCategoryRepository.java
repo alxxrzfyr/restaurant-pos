@@ -73,7 +73,11 @@ public final class SqliteCategoryRepository implements CategoryRepository {
                 stmt.setString(1, category.name());
                 stmt.setInt(2, category.displayOrder());
                 stmt.setLong(3, category.id());
-                return stmt.executeUpdate();
+                int updated = stmt.executeUpdate();
+                if (updated == 0) {
+                    throw new IllegalArgumentException("Category not found");
+                }
+                return updated;
             }
         });
     }
@@ -83,7 +87,11 @@ public final class SqliteCategoryRepository implements CategoryRepository {
         connectionManager.execute(connection -> {
             try (PreparedStatement stmt = connection.prepareStatement("DELETE FROM categories WHERE id = ?")) {
                 stmt.setLong(1, id);
-                return stmt.executeUpdate();
+                int deleted = stmt.executeUpdate();
+                if (deleted == 0) {
+                    throw new IllegalArgumentException("Category not found");
+                }
+                return deleted;
             }
         });
     }

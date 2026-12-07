@@ -56,10 +56,13 @@ public final class SqliteAuditEventRepository implements AuditEventRepository {
 
     @Override
     public List<AuditEvent> findByDateRange(Instant from, Instant to) {
+        if (from == null || to == null) {
+            throw new IllegalArgumentException("Date range bounds must not be null.");
+        }
         return connectionManager.execute(connection -> {
             try (PreparedStatement stmt = connection.prepareStatement(
                     "SELECT * FROM audit_events WHERE occurred_at_epoch_ms >= ? AND occurred_at_epoch_ms < ? "
-                            + "ORDER BY occurred_at_epoch_ms DESC")) {
+                            + "ORDER BY occurred_at_epoch_ms DESC, id DESC")) {
                 stmt.setLong(1, from.toEpochMilli());
                 stmt.setLong(2, to.toEpochMilli());
                 try (ResultSet rs = stmt.executeQuery()) {
