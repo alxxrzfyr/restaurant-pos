@@ -24,4 +24,9 @@ public final class InMemorySettingsRepository implements SettingsRepository {
     public void set(String key, String value) {
         values.put(key, value);
     }
+
+    @Override
+    public void setAll(Map<String, String> entries) {
+        entries.forEach(this::set);
+    }
 }

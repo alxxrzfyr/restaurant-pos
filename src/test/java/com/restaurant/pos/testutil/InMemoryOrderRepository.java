@@ -46,7 +46,8 @@ public final class InMemoryOrderRepository implements OrderRepository {
     @Override
     public List<Order> findByDateRange(Instant from, Instant to) {
         return ordersById.values().stream()
-                .filter(o -> !o.placedAt().isBefore(from) && o.placedAt().isBefore(to))
+                .filter(o -> (from == null || !o.placedAt().isBefore(from))
+                        && (to == null || o.placedAt().isBefore(to)))
                 .toList();
     }
 

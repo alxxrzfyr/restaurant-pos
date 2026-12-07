@@ -191,4 +191,102 @@ class ReceiptFormatterTest {
         assertTrue(formatted.startsWith("Cash Tendered"));
         assertTrue(formatted.endsWith("PHP 1,000.00"));
     }
+
+    @Test
+    @DisplayName("Formatted receipt contains no CR characters and places Discount before VAT")
+    void testLineEndingsAndDiscountBeforeVat() {
+        BusinessSettings settings = BusinessSettings.builder()
+                .businessName("Simple Diner")
+                .address("123 Main St\r\nMakati City")
+                .vatRatePercent(new BigDecimal("12.00"))
+                .build();
+
+        OrderLineItem item = OrderLineItem.builder()
+                .id(1L)
+                .itemName("Pasta")
+                .unitPrice(Money.of(100))
+                .quantity(2)
+                .build();
+
+        Order order = Order.builder()
+                .id(5L)
+                .cashierId(1L)
+                .cashierName("Cashier1")
+                .orderType(OrderType.DINE_IN)
+                .lineItems(List.of(item))
+                .subtotal(Money.of(200))
+                .discountAmount(Money.of(50))
+                .vatRatePercent(new BigDecimal("12.00"))
+                .vatAmount(Money.of(18))
+                .totalDue(Money.of(168))
+                .status(OrderStatus.PAID)
+                .placedAt(Instant.now())
+                .build();
+
+        Payment payment = Payment.builder()
+                .id(1L)
+                .orderId(5L)
+                .method(PaymentMethod.CASH)
+                .amountTendered(Money.of(200))
+                .changeGiven(Money.of(32))
+                .paidAt(Instant.now())
+                .build();
+
+        String receipt = ReceiptFormatter.formatReceipt(order, payment, settings);
+
+        assertFalse(receipt.contains("\r"), "Receipt must use LF only and contain no CR characters");
+        int discountIndex = receipt.indexOf("Discount");
+        int vatIndex = receipt.indexOf("VAT (12%)");
+        assertTrue(discountIndex >= 0, "Expected Discount line in receipt");
+        assertTrue(vatIndex > discountIndex, "Expected Discount to appear before VAT in receipt");
+    }
+
+    @Test
+    @DisplayName("Credit card receipt displays Amount Paid and Ref # without Cash Tendered")
+    void testCreditCardReceiptShowsAmountPaidAndRefNumber() {
+        BusinessSettings settings = BusinessSettings.builder()
+                .businessName("Card Bistro")
+                .vatRatePercent(new BigDecimal("12.00"))
+                .build();
+
+        Order order = Order.builder()
+                .id(12L)
+                .cashierId(2L)
+                .cashierName("Jane")
+                .orderType(OrderType.TAKE_OUT)
+                .lineItems(List.of(OrderLineItem.builder()
+                        .id(1L)
+                        .itemName("Steak")
+                        .unitPrice(Money.of(250))
+                        .quantity(1)
+                        .build()))
+                .subtotal(Money.of(250))
+                .discountAmount(Money.ZERO)
+                .vatRatePercent(new BigDecimal("12.00"))
+                .vatAmount(Money.of(30))
+                .totalDue(Money.of(280))
+                .status(OrderStatus.PAID)
+                .placedAt(Instant.now())
+                .build();
+
+        Payment payment = Payment.builder()
+                .id(2L)
+                .orderId(12L)
+                .method(PaymentMethod.CREDIT_CARD)
+                .amountTendered(Money.of(280))
+                .changeGiven(Money.ZERO)
+                .referenceNumber("MOCK-TXN-CARD1234")
+                .paidAt(Instant.now())
+                .build();
+
+        String receipt = ReceiptFormatter.formatReceipt(order, payment, settings);
+
+        assertFalse(receipt.contains("\r"));
+        assertTrue(receipt.contains("Credit Card"));
+        assertTrue(receipt.contains("Amount Paid"));
+        assertTrue(receipt.contains("PHP 280.00"));
+        assertTrue(receipt.contains("Ref #"));
+        assertTrue(receipt.contains("MOCK-TXN-CARD1234"));
+        assertFalse(receipt.contains("Cash Tendered"));
+    }
 }

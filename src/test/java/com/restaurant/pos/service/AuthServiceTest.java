@@ -3,28 +3,38 @@ package com.restaurant.pos.service;
 import com.restaurant.pos.config.AppConfig;
 import com.restaurant.pos.exception.AccountLockedException;
 import com.restaurant.pos.exception.AuthenticationException;
+import com.restaurant.pos.exception.UnauthorizedException;
+import com.restaurant.pos.model.AuditEventType;
 import com.restaurant.pos.model.Role;
 import com.restaurant.pos.model.User;
+import com.restaurant.pos.security.LoginRateLimiter;
 import com.restaurant.pos.testutil.InMemoryAuditEventRepository;
 import com.restaurant.pos.testutil.InMemoryUserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AuthServiceTest {
 
     private InMemoryUserRepository userRepository;
+    private InMemoryAuditEventRepository auditRepository;
     private AuthService authService;
 
     @BeforeEach
     void setUp() {
         userRepository = new InMemoryUserRepository();
-        AuditService auditService = new AuditService(new InMemoryAuditEventRepository());
-        com.restaurant.pos.security.LoginRateLimiter rateLimiter = com.restaurant.pos.security.LoginRateLimiter.createDefault();
+        auditRepository = new InMemoryAuditEventRepository();
+        AuditService auditService = new AuditService(auditRepository);
+        LoginRateLimiter rateLimiter = LoginRateLimiter.createDefault();
         authService = new AuthService(userRepository, auditService, new AppConfig(), rateLimiter);
     }
 
@@ -124,5 +134,40 @@ class AuthServiceTest {
 
         assertThrows(AuthenticationException.class, () -> authService.login(longUsername, "password".toCharArray()));
         assertThrows(AuthenticationException.class, () -> authService.login("cashier1", longPassword));
+    }
+
+    @Test
+    void verifyCurrentUserPasswordSucceedsWithoutLoginSuccessAndNeverLocksOutOnFailures() {
+        User user = createUser("cashier1", "correctPassword".toCharArray());
+
+        assertDoesNotThrow(() -> authService.verifyCurrentUserPassword(user, "correctPassword".toCharArray()));
+        assertTrue(auditRepository.all().stream().noneMatch(e -> e.eventType() == AuditEventType.LOGIN_SUCCESS));
+
+        for (int i = 0; i < 10; i++) {
+            assertThrows(AuthenticationException.class,
+                    () -> authService.verifyCurrentUserPassword(user, "wrongPassword".toCharArray()));
+        }
+
+        User reloaded = userRepository.findByUsername("cashier1").orElseThrow();
+        assertEquals(0, reloaded.failedLoginAttempts());
+        assertNull(reloaded.lockedUntil());
+        assertFalse(reloaded.isCurrentlyLocked(Instant.now()));
+        assertTrue(auditRepository.all().stream().noneMatch(e -> e.eventType() == AuditEventType.ACCOUNT_LOCKED));
+        assertDoesNotThrow(() -> authService.login("cashier1", "correctPassword".toCharArray()));
+    }
+
+    @Test
+    void requireAdminRejectsDisabledAdministrator() {
+        User disabledAdmin = userRepository.insert(User.builder()
+                .username("disabled_admin")
+                .displayName("Disabled Admin")
+                .passwordHash(authService.hashPassword("adminpass".toCharArray()))
+                .role(Role.ADMINISTRATOR)
+                .active(false)
+                .build());
+
+        assertThrows(UnauthorizedException.class, () -> authService.requireAdmin(disabledAdmin));
+        assertThrows(UnauthorizedException.class, () -> authService.requireAdmin(disabledAdmin.id()));
+        assertTrue(auditRepository.all().stream().anyMatch(e -> e.eventType() == AuditEventType.SECURITY_VIOLATION));
     }
 }

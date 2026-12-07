@@ -61,5 +61,16 @@ class MoneyTest {
     @Test
     void parseRejectsInvalidText() {
         assertThrows(NumberFormatException.class, () -> Money.parse("not a number"));
+        assertThrows(NumberFormatException.class, () -> Money.parse("1e5"));
+        assertThrows(NumberFormatException.class, () -> Money.parse("10.123"));
+        assertThrows(NumberFormatException.class, () -> Money.parse("1000000000.00"));
+        assertThrows(NumberFormatException.class, () -> Money.parse("9".repeat(30)));
+    }
+
+    @Test
+    void multiplyAndPercentageOfRejectNegativeInputs() {
+        Money amount = Money.of(new BigDecimal("50.00"));
+        assertThrows(IllegalArgumentException.class, () -> amount.multiply(-1));
+        assertThrows(IllegalArgumentException.class, () -> amount.percentageOf(new BigDecimal("-1")));
     }
 }
