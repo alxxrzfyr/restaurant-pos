@@ -15,6 +15,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.WindowConstants;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
+import java.awt.Dimension;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 
@@ -43,9 +44,21 @@ public final class CashierMainFrame extends JFrame {
         });
 
         setContentPane(buildContent());
-        setSize(1663, 836);
-        setMinimumSize(new java.awt.Dimension(1280, 768));
+        setMinimumSize(new Dimension(1024, 640));
+        setSize(1280, 768);
         setLocationRelativeTo(null);
+        setExtendedState(getExtendedState() | JFrame.MAXIMIZED_BOTH);
+    }
+
+    @Override
+    public void setVisible(boolean visible) {
+        if (visible) {
+            setExtendedState(getExtendedState() | JFrame.MAXIMIZED_BOTH);
+        }
+        super.setVisible(visible);
+        if (visible) {
+            setExtendedState(getExtendedState() | JFrame.MAXIMIZED_BOTH);
+        }
     }
 
     private JPanel buildContent() {
