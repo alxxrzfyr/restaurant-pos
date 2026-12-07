@@ -1,73 +1,101 @@
 package com.restaurant.pos.util;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import javax.imageio.ImageIO;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 public final class ImageStorage {
 
-    private static final Path BASE_DIR = Path.of(System.getProperty("user.home"), ".restaurant-pos", "data", "images");
-    private static final Path ITEM_DIR = BASE_DIR.resolve("items");
-    private static final Path PROFILE_DIR = BASE_DIR.resolve("profiles");
+    private static final Logger log = LoggerFactory.getLogger(ImageStorage.class);
 
-    static {
-        try {
-            Files.createDirectories(ITEM_DIR);
-            Files.createDirectories(PROFILE_DIR);
-        } catch (IOException e) {
-            System.err.println("Failed to create image storage directories: " + e.getMessage());
-        }
-    }
+    private static final Path DEFAULT_BASE_DIR = Path.of(System.getProperty("user.home"), ".restaurant-pos", "data", "images");
+    private static volatile Path baseDir = DEFAULT_BASE_DIR;
 
     private static final long MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
-    private static final java.util.Set<String> ALLOWED_EXTENSIONS = java.util.Set.of(".png", ".jpg", ".jpeg", ".webp", ".gif");
+    private static final Set<String> ALLOWED_EXTENSIONS = Set.of(".png", ".jpg", ".jpeg", ".gif");
 
     private ImageStorage() {}
 
-    public static String saveItemImage(File sourceFile) throws IOException {
-        validateImageFile(sourceFile);
-        String extension = getExtension(sourceFile.getName());
-        String targetName = "item_" + System.currentTimeMillis() + "_" + UUID.randomUUID().toString().substring(0, 8) + extension;
-        Path targetPath = ITEM_DIR.resolve(targetName).normalize();
-        if (!targetPath.startsWith(ITEM_DIR.normalize())) {
-            throw new SecurityException("Invalid target path: outside storage directory.");
+    public static void initialize(Path imagesBaseDir) {
+        if (imagesBaseDir == null) {
+            throw new IllegalArgumentException("imagesBaseDir must not be null");
         }
-        Files.copy(sourceFile.toPath(), targetPath, StandardCopyOption.REPLACE_EXISTING);
-        return targetPath.toAbsolutePath().toString();
+        baseDir = imagesBaseDir.toAbsolutePath().normalize();
+        try {
+            Files.createDirectories(baseDir.resolve("items"));
+            Files.createDirectories(baseDir.resolve("profiles"));
+        } catch (IOException e) {
+            log.warn("Failed to create image storage directories", e);
+        }
+    }
+
+    public static void resetDefaultDirectory() {
+        baseDir = DEFAULT_BASE_DIR;
+    }
+
+    public static String saveItemImage(File sourceFile) throws IOException {
+        return saveImage(sourceFile, baseDir.resolve("items"), "item_");
     }
 
     public static String saveProfilePhoto(File sourceFile) throws IOException {
+        return saveImage(sourceFile, baseDir.resolve("profiles"), "user_");
+    }
+
+    private static String saveImage(File sourceFile, Path targetDir, String prefix) throws IOException {
         validateImageFile(sourceFile);
-        String extension = getExtension(sourceFile.getName());
-        String targetName = "user_" + System.currentTimeMillis() + "_" + UUID.randomUUID().toString().substring(0, 8) + extension;
-        Path targetPath = PROFILE_DIR.resolve(targetName).normalize();
-        if (!targetPath.startsWith(PROFILE_DIR.normalize())) {
+        Files.createDirectories(targetDir);
+        String extension = getExtension(sourceFile.getName()).toLowerCase(Locale.ROOT);
+        String targetName = prefix + System.currentTimeMillis() + "_" + UUID.randomUUID().toString().substring(0, 8) + extension;
+        Path normalizedDir = targetDir.normalize();
+        Path targetPath = normalizedDir.resolve(targetName).normalize();
+        if (!targetPath.startsWith(normalizedDir)) {
             throw new SecurityException("Invalid target path: outside storage directory.");
         }
         Files.copy(sourceFile.toPath(), targetPath, StandardCopyOption.REPLACE_EXISTING);
         return targetPath.toAbsolutePath().toString();
     }
 
-    private static void validateImageFile(File sourceFile) throws IOException {
-        if (sourceFile == null || !sourceFile.exists()) {
-            return;
+    public static java.awt.image.BufferedImage readValidatedImage(File sourceFile) {
+        if (sourceFile == null || !sourceFile.isFile()) {
+            throw new IllegalArgumentException("Please select an existing image file.");
         }
         if (sourceFile.length() > MAX_FILE_SIZE_BYTES) {
             throw new IllegalArgumentException("Image file exceeds maximum allowed size of 5 MB.");
         }
-        String extension = getExtension(sourceFile.getName()).toLowerCase();
+        String extension = getExtension(sourceFile.getName()).toLowerCase(Locale.ROOT);
         if (!ALLOWED_EXTENSIONS.contains(extension)) {
             throw new IllegalArgumentException("Unsupported image format: " + extension + ". Allowed formats: " + ALLOWED_EXTENSIONS);
         }
+        try {
+            java.awt.image.BufferedImage image = ImageIO.read(sourceFile);
+            if (image == null) {
+                throw new IllegalArgumentException("The selected file is not a valid image.");
+            }
+            return image;
+        } catch (IOException e) {
+            throw new IllegalArgumentException("The selected file is not a valid image.", e);
+        }
+    }
+
+    private static void validateImageFile(File sourceFile) {
+        readValidatedImage(sourceFile);
     }
 
     private static String getExtension(String filename) {
-        if (filename == null) return ".png";
+        if (filename == null) {
+            return "";
+        }
         int dot = filename.lastIndexOf('.');
-        return dot >= 0 ? filename.substring(dot) : ".png";
+        return dot >= 0 ? filename.substring(dot) : "";
     }
 
     public static java.awt.image.BufferedImage scaleCenterCrop(java.awt.image.BufferedImage src, int targetWidth, int targetHeight) {

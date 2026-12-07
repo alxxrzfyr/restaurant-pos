@@ -1,7 +1,6 @@
-package com.restaurant.pos.database;
+package com.restaurant.pos.exception;
 
-public class PersistenceException extends RuntimeException {
-
+public class PersistenceException extends PosException {
     public PersistenceException(String message, Throwable cause) {
         super(message, cause);
     }

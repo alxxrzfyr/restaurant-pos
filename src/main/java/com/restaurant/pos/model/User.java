@@ -107,7 +107,10 @@ public final class User {
         if (!(obj instanceof User other)) {
             return false;
         }
-        return Objects.equals(id, other.id);
+        if (this.id == null || other.id == null) {
+            return false;
+        }
+        return this.id.equals(other.id);
     }
 
     @Override

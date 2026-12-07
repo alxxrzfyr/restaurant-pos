@@ -8,8 +8,8 @@ public final class CartLine {
     private final int quantity;
 
     CartLine(MenuItem menuItem, int quantity) {
-        if (quantity < 1) {
-            throw new IllegalArgumentException("quantity must be at least 1, got " + quantity);
+        if (quantity < 1 || quantity > Cart.MAX_LINE_QUANTITY) {
+            throw new IllegalArgumentException("quantity must be between 1 and " + Cart.MAX_LINE_QUANTITY + ", got " + quantity);
         }
         this.menuItem = Objects.requireNonNull(menuItem, "menuItem");
         this.quantity = quantity;

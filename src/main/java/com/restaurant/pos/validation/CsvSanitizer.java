@@ -4,13 +4,23 @@ public final class CsvSanitizer {
     private CsvSanitizer() {}
 
     public static String sanitize(Object value) {
-        if (value == null) return "";
+        if (value == null) {
+            return "";
+        }
         String str = value.toString();
-        if (str.isEmpty()) return str;
-
-        char firstChar = str.charAt(0);
-        if (firstChar == '=' || firstChar == '+' || firstChar == '-' || firstChar == '@' || firstChar == '\t' || firstChar == '\r') {
+        if (str.isEmpty()) {
+            return str;
+        }
+        char firstRaw = str.charAt(0);
+        if (firstRaw == '\t' || firstRaw == '\r' || firstRaw == '\n') {
             return "'" + str;
+        }
+        String trimmed = str.trim();
+        if (!trimmed.isEmpty()) {
+            char firstTrimmed = trimmed.charAt(0);
+            if (firstTrimmed == '=' || firstTrimmed == '+' || firstTrimmed == '-' || firstTrimmed == '@') {
+                return "'" + str;
+            }
         }
         return str;
     }

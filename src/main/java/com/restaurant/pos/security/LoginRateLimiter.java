@@ -4,10 +4,13 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class LoginRateLimiter {
+
+    private static final int PRUNE_THRESHOLD = 512;
 
     private final int maxAttemptsPerWindow;
     private final Duration windowDuration;
@@ -29,28 +32,45 @@ public final class LoginRateLimiter {
     }
 
     public boolean tryAcquire(String key) {
-        if (key == null || key.isBlank()) {
-            key = "unknown";
-        }
+        String normalizedKey = normalizeKey(key);
         Instant now = Instant.now();
         Instant cutoff = now.minus(windowDuration);
 
-        Deque<Instant> timestamps = attemptHistory.computeIfAbsent(key, k -> new ArrayDeque<>());
-        synchronized (timestamps) {
+        if (attemptHistory.size() > PRUNE_THRESHOLD) {
+            pruneStaleEntries(cutoff);
+        }
+
+        boolean[] allowed = {false};
+        attemptHistory.compute(normalizedKey, (k, existing) -> {
+            Deque<Instant> timestamps = existing != null ? existing : new ArrayDeque<>();
             while (!timestamps.isEmpty() && timestamps.peekFirst().isBefore(cutoff)) {
                 timestamps.pollFirst();
             }
-            if (timestamps.size() >= maxAttemptsPerWindow) {
-                return false;
+            if (timestamps.size() < maxAttemptsPerWindow) {
+                timestamps.addLast(now);
+                allowed[0] = true;
             }
-            timestamps.addLast(now);
-            return true;
-        }
+            return timestamps;
+        });
+        return allowed[0];
     }
 
     public void reset(String key) {
-        if (key != null) {
-            attemptHistory.remove(key);
+        attemptHistory.remove(normalizeKey(key));
+    }
+
+    private void pruneStaleEntries(Instant cutoff) {
+        for (String key : attemptHistory.keySet()) {
+            attemptHistory.computeIfPresent(key, (k, timestamps) -> {
+                while (!timestamps.isEmpty() && timestamps.peekFirst().isBefore(cutoff)) {
+                    timestamps.pollFirst();
+                }
+                return timestamps.isEmpty() ? null : timestamps;
+            });
         }
+    }
+
+    private static String normalizeKey(String key) {
+        return (key == null || key.isBlank()) ? "unknown" : key.trim().toLowerCase(Locale.ROOT);
     }
 }

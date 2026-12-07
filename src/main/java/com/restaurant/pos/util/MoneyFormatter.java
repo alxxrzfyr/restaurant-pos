@@ -1,4 +1,4 @@
-package com.restaurant.pos.ui.format;
+package com.restaurant.pos.util;
 
 import com.restaurant.pos.model.Money;
 
@@ -9,21 +9,19 @@ import java.util.Locale;
 public final class MoneyFormatter {
 
     private static final String CURRENCY_SYMBOL = "\u20B1";
-    private static final DecimalFormat FORMAT;
-
-    static {
+    private static final ThreadLocal<DecimalFormat> FORMAT = ThreadLocal.withInitial(() -> {
         DecimalFormatSymbols symbols = new DecimalFormatSymbols(Locale.US);
-        FORMAT = new DecimalFormat("#,##0.00", symbols);
-    }
+        return new DecimalFormat("#,##0.00", symbols);
+    });
 
     private MoneyFormatter() {
     }
 
     public static String format(Money amount) {
-        return CURRENCY_SYMBOL + " " + FORMAT.format(amount.toBigDecimal());
+        return CURRENCY_SYMBOL + " " + FORMAT.get().format(amount.toBigDecimal());
     }
 
     public static String formatPlain(Money amount) {
-        return FORMAT.format(amount.toBigDecimal());
+        return FORMAT.get().format(amount.toBigDecimal());
     }
 }

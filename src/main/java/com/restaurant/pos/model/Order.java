@@ -75,7 +75,7 @@ public final class Order {
     public int itemCount() {
         int count = 0;
         for (OrderLineItem line : lineItems) {
-            count += line.quantity();
+            count = Math.addExact(count, line.quantity());
         }
         return count;
     }
@@ -161,7 +161,10 @@ public final class Order {
         if (!(obj instanceof Order other)) {
             return false;
         }
-        return Objects.equals(id, other.id);
+        if (this.id == null || other.id == null) {
+            return false;
+        }
+        return this.id.equals(other.id);
     }
 
     @Override

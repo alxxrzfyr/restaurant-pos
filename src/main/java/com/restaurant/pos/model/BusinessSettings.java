@@ -5,6 +5,8 @@ import java.util.Objects;
 
 public final class BusinessSettings {
 
+    private static final String DEFAULT_PRINTER_TYPE = "Standard printer";
+
     private final String businessName;
     private final String branchName;
     private final String address;
@@ -15,6 +17,8 @@ public final class BusinessSettings {
     private final String posSerialNo;
     private final String machineNo;
     private final BigDecimal vatRatePercent;
+    private final String printerType;
+    private final String printerName;
 
     private BusinessSettings(Builder builder) {
         this.businessName = Objects.requireNonNull(builder.businessName, "businessName is required");
@@ -27,6 +31,10 @@ public final class BusinessSettings {
         this.posSerialNo = builder.posSerialNo == null ? "" : builder.posSerialNo;
         this.machineNo = builder.machineNo == null ? "" : builder.machineNo;
         this.vatRatePercent = Objects.requireNonNull(builder.vatRatePercent, "vatRatePercent is required");
+        this.printerType = (builder.printerType == null || builder.printerType.isBlank())
+                ? DEFAULT_PRINTER_TYPE
+                : builder.printerType;
+        this.printerName = builder.printerName == null ? "" : builder.printerName;
     }
 
     public static Builder builder() {
@@ -44,7 +52,9 @@ public final class BusinessSettings {
                 .birPermitNo(birPermitNo)
                 .posSerialNo(posSerialNo)
                 .machineNo(machineNo)
-                .vatRatePercent(vatRatePercent);
+                .vatRatePercent(vatRatePercent)
+                .printerType(printerType)
+                .printerName(printerName);
     }
 
     public String businessName() {
@@ -87,6 +97,14 @@ public final class BusinessSettings {
         return vatRatePercent;
     }
 
+    public String printerType() {
+        return printerType;
+    }
+
+    public String printerName() {
+        return printerName;
+    }
+
     public static final class Builder {
         private String businessName;
         private String branchName = "";
@@ -98,6 +116,8 @@ public final class BusinessSettings {
         private String posSerialNo = "";
         private String machineNo = "";
         private BigDecimal vatRatePercent;
+        private String printerType = DEFAULT_PRINTER_TYPE;
+        private String printerName = "";
 
         public Builder businessName(String businessName) {
             this.businessName = businessName;
@@ -146,6 +166,16 @@ public final class BusinessSettings {
 
         public Builder vatRatePercent(BigDecimal vatRatePercent) {
             this.vatRatePercent = vatRatePercent;
+            return this;
+        }
+
+        public Builder printerType(String printerType) {
+            this.printerType = printerType;
+            return this;
+        }
+
+        public Builder printerName(String printerName) {
+            this.printerName = printerName;
             return this;
         }
 

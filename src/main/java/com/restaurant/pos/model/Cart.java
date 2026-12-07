@@ -1,12 +1,15 @@
 package com.restaurant.pos.model;
 
+import com.restaurant.pos.exception.ValidationException;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 public final class Cart {
+
+    public static final int MAX_LINE_QUANTITY = 999;
 
     private final Map<Long, CartLine> lines = new LinkedHashMap<>();
     private OrderType orderType;
@@ -23,27 +26,39 @@ public final class Cart {
     }
 
     public void setQuantity(MenuItem item, int quantity) {
-        Objects.requireNonNull(item, "item");
+        requireValidItem(item);
+        int currentQuantity = quantityOf(item);
         if (quantity <= 0) {
             lines.remove(item.id());
+            clampDiscountToSubtotal();
             return;
         }
+        if (quantity > currentQuantity && !item.available()) {
+            throw new ValidationException(item.name() + " is currently unavailable.");
+        }
+        if (quantity > MAX_LINE_QUANTITY) {
+            throw new ValidationException("Quantity cannot exceed " + MAX_LINE_QUANTITY + ".");
+        }
         lines.put(item.id(), new CartLine(item, quantity));
+        if (quantity < currentQuantity) {
+            clampDiscountToSubtotal();
+        }
     }
 
     public void removeLine(MenuItem item) {
-        Objects.requireNonNull(item, "item");
+        requireValidItem(item);
         lines.remove(item.id());
+        clampDiscountToSubtotal();
     }
 
     private void adjustQuantity(MenuItem item, int delta) {
-        Objects.requireNonNull(item, "item");
+        requireValidItem(item);
         int currentQuantity = quantityOf(item);
-        setQuantity(item, currentQuantity + delta);
+        setQuantity(item, Math.addExact(currentQuantity, delta));
     }
 
     public int quantityOf(MenuItem item) {
-        Objects.requireNonNull(item, "item");
+        requireValidItem(item);
         CartLine line = lines.get(item.id());
         return line == null ? 0 : line.quantity();
     }
@@ -73,7 +88,13 @@ public final class Cart {
     }
 
     public void setDiscount(Money discount) {
-        this.discount = Objects.requireNonNull(discount, "discount");
+        if (discount == null || discount.isNegative()) {
+            throw new IllegalArgumentException("Discount cannot be null or negative.");
+        }
+        if (!isEmpty() && discount.isGreaterThan(subtotal())) {
+            throw new ValidationException("Discount cannot exceed subtotal.");
+        }
+        this.discount = discount;
     }
 
     public OrderType orderType() {
@@ -106,5 +127,18 @@ public final class Cart {
         tableNumber = null;
         notes = null;
         discount = Money.ZERO;
+    }
+
+    private void clampDiscountToSubtotal() {
+        Money currentSubtotal = subtotal();
+        if (discount.isGreaterThan(currentSubtotal)) {
+            discount = currentSubtotal;
+        }
+    }
+
+    private static void requireValidItem(MenuItem item) {
+        if (item == null || item.id() == null) {
+            throw new ValidationException("Menu item and ID are required.");
+        }
     }
 }
