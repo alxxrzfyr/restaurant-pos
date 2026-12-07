@@ -26,14 +26,17 @@ jobs:
           distribution: 'temurin'
           cache: 'maven'
 
-      - name: Build Fat JAR with Maven
-        run: mvn clean package -DskipTests
+      - name: Build & Verify Fat JAR with Maven
+        run: mvn -B -ntp clean verify
 
       - name: Package with jpackage (Windows Installer, self-contained JRE)
         run: |
-          mkdir dist -ErrorAction SilentlyContinue
+          Remove-Item -Recurse -Force target/jpackage-input -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path target/jpackage-input | Out-Null
+          Copy-Item target/app.jar target/jpackage-input/app.jar -Force
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
           jpackage `
-            --input target `
+            --input target/jpackage-input `
             --name "RestaurantPOS" `
             --main-jar "app.jar" `
             --main-class "com.restaurant.pos.Main" `

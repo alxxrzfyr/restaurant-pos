@@ -19,7 +19,8 @@ fi
 
 JAVA_VER=$(java -version 2>&1 | head -n 1 | awk -F '"' '{print $2}' | cut -d'.' -f1)
 if [ "$JAVA_VER" -lt 21 ] 2>/dev/null; then
-    echo "WARNING: Java version detected is $JAVA_VER. Java 21+ is recommended."
+    echo "ERROR: Java $JAVA_VER detected. Java 21 or higher is required."
+    exit 1
 fi
 echo "Java runtime detected: OK"
 
@@ -31,7 +32,7 @@ JAR_PATH="$SCRIPT_DIR/target/app.jar"
 if [ ! -f "$JAR_PATH" ]; then
     echo "Building application JAR using Maven..."
     if command -v mvn &> /dev/null; then
-        (cd "$SCRIPT_DIR" && mvn clean package -DskipTests)
+        (cd "$SCRIPT_DIR" && mvn -B -ntp clean verify)
     else
         echo "ERROR: Maven is required to compile the package. Please run: sudo apt install maven"
         exit 1
@@ -48,11 +49,6 @@ mkdir -p "$BIN_DIR"
 mkdir -p "$HOME/.local/share/applications"
 
 cp "$JAR_PATH" "$INSTALL_DIR/app.jar"
-
-# Copy sample images or assets if present
-if [ -d "$SCRIPT_DIR/sample-images" ]; then
-    cp -r "$SCRIPT_DIR/sample-images" "$INSTALL_DIR/"
-fi
 
 # Create launcher executable
 cat << 'EOF' > "$BIN_DIR/restaurant-pos"

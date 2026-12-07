@@ -79,7 +79,6 @@ desktop.ini
 *.swo
 *.bak
 *.tmp
-SECURITY.md
 
 # Local SQLite databases used for development/testing
 *.db

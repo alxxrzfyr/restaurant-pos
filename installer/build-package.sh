@@ -3,15 +3,22 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="$SCRIPT_DIR/dist"
+STAGING_DIR="$SCRIPT_DIR/target/jpackage-input"
 mkdir -p "$DIST_DIR"
 
-echo "Building fat JAR with Maven..."
-(cd "$SCRIPT_DIR" && mvn clean package -DskipTests)
+echo "Building and verifying fat JAR with Maven..."
+(cd "$SCRIPT_DIR" && mvn -B -ntp clean verify)
+
+echo "Staging executable JAR for jpackage..."
+rm -rf "$STAGING_DIR"
+mkdir -p "$STAGING_DIR"
+cp "$SCRIPT_DIR/target/app.jar" "$STAGING_DIR/app.jar"
 
 echo "Packaging standalone bundle with jpackage..."
 if command -v jpackage &> /dev/null; then
+    rm -rf "$DIST_DIR/RestaurantPOS"
     jpackage \
-        --input "$SCRIPT_DIR/target" \
+        --input "$SCRIPT_DIR/target/jpackage-input" \
         --name "RestaurantPOS" \
         --main-jar "app.jar" \
         --main-class "com.restaurant.pos.Main" \
