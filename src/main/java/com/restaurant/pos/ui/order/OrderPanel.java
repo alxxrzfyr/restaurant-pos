@@ -57,8 +57,8 @@ import java.util.stream.Collectors;
 
 public final class OrderPanel extends JPanel {
 
-    private static final int TILE_WIDTH = 190;
-    private static final int TILE_HEIGHT = 185;
+    private static final int TILE_WIDTH = 200;
+    private static final int TILE_HEIGHT = 205;
     private static final int GRID_COLUMNS = 3;
     private static final int TOUCH_TARGET = 46;
 
@@ -83,7 +83,7 @@ public final class OrderPanel extends JPanel {
     private final JTabbedPane menuTabs = new JTabbedPane();
 
     public OrderPanel(AppContext context, long cashierId, String cashierName) {
-        super(new MigLayout("insets 0, fill", "[510:52%:640,fill]16[grow,fill]", "[grow,fill]"));
+        super(new MigLayout("insets 0, fill", "[400:36%:460,fill]20[grow,fill]", "[grow,fill]"));
         this.context = context;
         this.cashierId = cashierId;
         this.cashierName = cashierName;
@@ -178,7 +178,7 @@ public final class OrderPanel extends JPanel {
 
     private JScrollPane buildMenuGrid(List<MenuItem> items) {
         int rows = Math.max(1, (items.size() + GRID_COLUMNS - 1) / GRID_COLUMNS);
-        JPanel grid = new ViewportPanel(new GridLayout(rows, GRID_COLUMNS, 14, 14));
+        JPanel grid = new JPanel(new GridLayout(rows, GRID_COLUMNS, 16, 16));
         grid.setBackground(AppTheme.BACKGROUND);
         grid.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
 
@@ -193,8 +193,13 @@ public final class OrderPanel extends JPanel {
             grid.add(spacer);
         }
 
-        JScrollPane scrollPane = new JScrollPane(grid);
+        JPanel wrapper = new ViewportPanel(new BorderLayout());
+        wrapper.setBackground(AppTheme.BACKGROUND);
+        wrapper.add(grid, BorderLayout.NORTH);
+
+        JScrollPane scrollPane = new JScrollPane(wrapper);
         scrollPane.setBorder(null);
+        scrollPane.getViewport().setBackground(AppTheme.BACKGROUND);
         scrollPane.getVerticalScrollBar().setUnitIncrement(20);
         return scrollPane;
     }
@@ -257,12 +262,12 @@ public final class OrderPanel extends JPanel {
     }
 
     private JPanel createMenuTile(MenuItem item) {
-        JPanel tile = new SquirclePanel(new MigLayout("insets 10, fill, wrap 1", "[grow, fill]", "[grow 68, fill][grow 32, center]"));
+        JPanel tile = new SquirclePanel(new MigLayout("insets 10, fill, wrap 1, gapy 8", "[grow, fill]", "[grow, fill][pref!]"));
         tile.setBackground(AppTheme.CARD);
         tile.setBorder(Squircle.border(AppTheme.BORDER, Squircle.PANEL_RADIUS));
         tile.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         tile.setPreferredSize(new Dimension(TILE_WIDTH, TILE_HEIGHT));
-        tile.setMinimumSize(new Dimension(140, 160));
+        tile.setMinimumSize(new Dimension(150, 175));
 
         java.awt.image.BufferedImage img = loadImage(item.imagePath());
         ScaledImagePanel imgContainer = new ScaledImagePanel(img);
@@ -614,7 +619,7 @@ public final class OrderPanel extends JPanel {
         private final JButton decrease;
 
         CartRow(MenuItem item) {
-            super(new MigLayout("insets 6 8 6 8, fillx", "[grow,fill]8[][24!,center][]8[88:88:,right]"));
+            super(new MigLayout("insets 6 8 6 8, fillx", "[grow,fill]6[]4[24!,center]4[]6[84:84:,right]"));
             this.item = item;
             setBackground(AppTheme.CARD);
             setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, AppTheme.BORDER_SUBTLE));
