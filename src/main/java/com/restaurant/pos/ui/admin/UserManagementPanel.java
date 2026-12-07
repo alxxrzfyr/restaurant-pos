@@ -3,8 +3,13 @@ package com.restaurant.pos.ui.admin;
 import com.restaurant.pos.AppContext;
 import com.restaurant.pos.model.Role;
 import com.restaurant.pos.model.User;
+import com.restaurant.pos.ui.components.InputFilters;
+import com.restaurant.pos.ui.components.SquirclePanel;
+import com.restaurant.pos.ui.components.StripedTableCellRenderer;
+import com.restaurant.pos.ui.format.DisplayLabels;
 import com.restaurant.pos.ui.theme.AppTheme;
 import com.restaurant.pos.ui.theme.Icons;
+import com.restaurant.pos.ui.theme.Squircle;
 import net.miginfocom.swing.MigLayout;
 
 import javax.swing.BorderFactory;
@@ -23,7 +28,6 @@ import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Cursor;
-import java.awt.Font;
 import java.awt.Frame;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
@@ -33,6 +37,8 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.function.Consumer;
 
 public final class UserManagementPanel extends JPanel {
 
@@ -41,16 +47,27 @@ public final class UserManagementPanel extends JPanel {
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
 
     private final AppContext context;
-    private final User currentUser;
+    private final Consumer<User> onCurrentUserUpdated;
+    private User currentUser;
 
     private final UserTableModel tableModel = new UserTableModel();
     private final JTable userTable = new JTable(tableModel);
     private final JLabel userCountLabel = new JLabel();
 
+    private JButton editUserBtn;
+    private JButton changeRoleBtn;
+    private JButton resetPassBtn;
+    private JButton toggleActiveBtn;
+
     public UserManagementPanel(AppContext context, User currentUser) {
+        this(context, currentUser, null);
+    }
+
+    public UserManagementPanel(AppContext context, User currentUser, Consumer<User> onCurrentUserUpdated) {
         super(new BorderLayout(0, 16));
         this.context = context;
         this.currentUser = currentUser;
+        this.onCurrentUserUpdated = onCurrentUserUpdated;
 
         setBackground(AppTheme.BACKGROUND);
         setBorder(BorderFactory.createEmptyBorder(20, 20, 20, 20));
@@ -59,6 +76,12 @@ public final class UserManagementPanel extends JPanel {
         add(buildTablePane(), BorderLayout.CENTER);
 
         loadData();
+        addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentShown(java.awt.event.ComponentEvent e) {
+                loadData();
+            }
+        });
     }
 
     private JPanel buildHeaderBar() {
@@ -68,11 +91,11 @@ public final class UserManagementPanel extends JPanel {
         JPanel titleBox = new JPanel(new MigLayout("insets 0, wrap 1, gapy 2"));
         titleBox.setOpaque(false);
 
-        JLabel title = new JLabel("User Accounts & Employee Access");
+        JLabel title = new JLabel("Staff accounts");
         title.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_PAGE_TITLE));
         title.setForeground(AppTheme.TEXT_PRIMARY);
 
-        JLabel subtitle = new JLabel("Manage cashier & administrator logins, security locks, and role access permissions");
+        JLabel subtitle = new JLabel("Manage sign-in details and access for cashiers and administrators");
         subtitle.setFont(AppTheme.captionFont());
         subtitle.setForeground(AppTheme.TEXT_SECONDARY);
 
@@ -80,7 +103,7 @@ public final class UserManagementPanel extends JPanel {
         titleBox.add(subtitle);
         header.add(titleBox, "growx");
 
-        JButton addUserBtn = createButton("Add User", Icons.userPlus(Color.WHITE, 14), true);
+        JButton addUserBtn = createButton("Add staff account", Icons.userPlus(Color.WHITE, 14), true);
         addUserBtn.addActionListener(e -> onAddUser());
         header.add(addUserBtn, "h 38!");
 
@@ -104,18 +127,16 @@ public final class UserManagementPanel extends JPanel {
         } else {
             button.setBackground(AppTheme.CARD);
             button.setForeground(AppTheme.TEXT_PRIMARY);
-            button.setBorder(BorderFactory.createCompoundBorder(
-                    BorderFactory.createLineBorder(AppTheme.BORDER, 1),
-                    BorderFactory.createEmptyBorder(7, 16, 7, 16)));
+            button.setBorder(BorderFactory.createEmptyBorder(7, 16, 7, 16));
         }
         return button;
     }
 
     private JPanel buildTablePane() {
-        JPanel container = new JPanel(new BorderLayout(0, 12));
+        JPanel container = new SquirclePanel(new BorderLayout(0, 12));
         container.setBackground(AppTheme.CARD);
         container.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(AppTheme.BORDER),
+                Squircle.border(AppTheme.BORDER, Squircle.PANEL_RADIUS),
                 BorderFactory.createEmptyBorder(16, 18, 16, 18)));
 
         JPanel tableHeaderBar = new JPanel(new MigLayout("insets 0, fillx", "[grow][]"));
@@ -123,7 +144,7 @@ public final class UserManagementPanel extends JPanel {
 
         JPanel countBox = new JPanel(new MigLayout("insets 0, wrap 1, gapy 2"));
         countBox.setOpaque(false);
-        JLabel sectionTitle = new JLabel("System Users");
+        JLabel sectionTitle = new JLabel("Staff");
         sectionTitle.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_SECTION_HEADER));
         sectionTitle.setForeground(AppTheme.TEXT_PRIMARY);
         userCountLabel.setFont(AppTheme.captionFont());
@@ -135,16 +156,16 @@ public final class UserManagementPanel extends JPanel {
         JPanel toolbar = new JPanel(new MigLayout("insets 0", "[]8[]8[]8[]"));
         toolbar.setOpaque(false);
 
-        JButton editUserBtn = createButton("Edit User", Icons.edit(AppTheme.TEXT_PRIMARY, 14), false);
+        editUserBtn = createButton("Edit account", Icons.edit(AppTheme.TEXT_PRIMARY, 14), false);
         editUserBtn.addActionListener(e -> onEditUser());
 
-        JButton changeRoleBtn = createButton("Change Role", Icons.shield(AppTheme.TEXT_PRIMARY, 14), false);
+        changeRoleBtn = createButton("Change role", Icons.shield(AppTheme.TEXT_PRIMARY, 14), false);
         changeRoleBtn.addActionListener(e -> onChangeRole());
 
-        JButton resetPassBtn = createButton("Reset Password", Icons.key(AppTheme.TEXT_PRIMARY, 14), false);
+        resetPassBtn = createButton("Reset password", Icons.key(AppTheme.TEXT_PRIMARY, 14), false);
         resetPassBtn.addActionListener(e -> onResetPassword());
 
-        JButton toggleActiveBtn = createButton("Enable / Disable", Icons.toggleOn(AppTheme.TEXT_PRIMARY, 14), false);
+        toggleActiveBtn = createButton("Change access", Icons.toggleOn(AppTheme.TEXT_PRIMARY, 14), false);
         toggleActiveBtn.addActionListener(e -> onToggleActive());
 
         toolbar.add(editUserBtn, "h 36!");
@@ -159,16 +180,13 @@ public final class UserManagementPanel extends JPanel {
         userTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         userTable.getTableHeader().setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_TABLE_HEADER));
         userTable.setFont(AppTheme.bodyFont());
-        com.restaurant.pos.ui.components.StripedTableCellRenderer.apply(userTable);
-
-        DefaultTableCellRenderer centerRenderer = new DefaultTableCellRenderer();
-        centerRenderer.setHorizontalAlignment(SwingConstants.CENTER);
-        for (int i = 0; i < 8; i++) {
-            if (i != 5) {
-                userTable.getColumnModel().getColumn(i).setCellRenderer(centerRenderer);
-            }
-        }
+        StripedTableCellRenderer.apply(userTable);
         userTable.getColumnModel().getColumn(5).setCellRenderer(new RoundedPillUserStatusRenderer());
+        userTable.getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) {
+                updateActionStates();
+            }
+        });
 
         userTable.getColumnModel().getColumn(0).setPreferredWidth(45);
         userTable.getColumnModel().getColumn(1).setPreferredWidth(140);
@@ -193,10 +211,35 @@ public final class UserManagementPanel extends JPanel {
     }
 
     private void loadData() {
+        int prevRow = userTable.getSelectedRow();
+        Long selectedUserId = prevRow >= 0 && prevRow < tableModel.getRowCount()
+                ? tableModel.getUserAt(prevRow).id()
+                : null;
+
         List<User> users = context.userService().findAll();
         tableModel.setUsers(users);
         long activeCount = users.stream().filter(User::active).count();
-        userCountLabel.setText(users.size() + " total users (" + activeCount + " active)");
+        userCountLabel.setText((users.size() == 1 ? "1 account" : users.size() + " accounts") + " (" + activeCount + " active)");
+
+        if (selectedUserId != null) {
+            for (int i = 0; i < tableModel.getRowCount(); i++) {
+                if (Objects.equals(tableModel.getUserAt(i).id(), selectedUserId)) {
+                    userTable.setRowSelectionInterval(i, i);
+                    break;
+                }
+            }
+        }
+        updateActionStates();
+    }
+
+    private void updateActionStates() {
+        int row = userTable.getSelectedRow();
+        boolean hasSelection = row >= 0 && row < tableModel.getRowCount();
+        editUserBtn.setEnabled(hasSelection);
+        resetPassBtn.setEnabled(hasSelection);
+        boolean isSelf = hasSelection && Objects.equals(tableModel.getUserAt(row).id(), currentUser.id());
+        changeRoleBtn.setEnabled(hasSelection && !isSelf);
+        toggleActiveBtn.setEnabled(hasSelection && !isSelf);
     }
 
     private Frame getParentFrame() {
@@ -206,7 +249,7 @@ public final class UserManagementPanel extends JPanel {
     private void onAddUser() {
         UserDialog dialog = new UserDialog(getParentFrame(), context, currentUser);
         dialog.setVisible(true);
-        if (dialog.isSaved()) {
+        if (dialog.isSaved() || dialog.hasMutations()) {
             loadData();
         }
     }
@@ -214,43 +257,58 @@ public final class UserManagementPanel extends JPanel {
     private void onEditUser() {
         int selectedRow = userTable.getSelectedRow();
         if (selectedRow < 0) {
-            JOptionPane.showMessageDialog(this, "Please select a user to edit.", "Select User", JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(this, "Select an account to edit.", "Select a staff account", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         User targetUser = tableModel.getUserAt(selectedRow);
         UserDialog dialog = new UserDialog(getParentFrame(), context, currentUser, targetUser);
         dialog.setVisible(true);
-        if (dialog.isSaved()) {
+        if (dialog.isSaved() || dialog.hasMutations()) {
             loadData();
+            if (Objects.equals(targetUser.id(), currentUser.id())) {
+                for (int i = 0; i < tableModel.getRowCount(); i++) {
+                    User candidate = tableModel.getUserAt(i);
+                    if (Objects.equals(candidate.id(), currentUser.id())) {
+                        this.currentUser = candidate;
+                        if (onCurrentUserUpdated != null) {
+                            onCurrentUserUpdated.accept(candidate);
+                        }
+                        break;
+                    }
+                }
+            }
         }
     }
 
     private void onToggleActive() {
         int selectedRow = userTable.getSelectedRow();
         if (selectedRow < 0) {
-            JOptionPane.showMessageDialog(this, "Please select a user to enable/disable.", "Select User", JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(this, "Select an account to change its sign-in access.", "Select a staff account", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         User targetUser = tableModel.getUserAt(selectedRow);
 
         if (targetUser.id().equals(currentUser.id())) {
-            JOptionPane.showMessageDialog(this, "You cannot disable your own active account.", "Action Blocked", JOptionPane.WARNING_MESSAGE);
+            JOptionPane.showMessageDialog(this, "You cannot turn off sign-in for your own account.", "Action not allowed", JOptionPane.WARNING_MESSAGE);
             return;
         }
 
         boolean newActiveState = !targetUser.active();
-        String actionText = newActiveState ? "enable" : "disable";
+        String action = newActiveState ? "Allow sign-in" : "Block sign-in";
+        String message = targetUser.username() + (newActiveState ? " will be able to sign in again."
+                : " will no longer be able to sign in.");
+        String[] choices = {action, "Cancel"};
+        int choice = JOptionPane.showOptionDialog(this, message, "Change sign-in access",
+                JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, choices, choices[1]);
 
-        int choice = JOptionPane.showConfirmDialog(this,
-                "Are you sure you want to " + actionText + " user '" + targetUser.username() + "'?",
-                "Confirm User Status Change", JOptionPane.YES_NO_OPTION);
-
-        if (choice == JOptionPane.YES_OPTION) {
+        if (choice == 0) {
             try {
                 context.userService().setActive(targetUser.id(), newActiveState, currentUser.id(), currentUser.username());
                 loadData();
             } catch (Exception ex) {
-                JOptionPane.showMessageDialog(this, "Error updating status: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+                JOptionPane.showMessageDialog(this,
+                        "Error updating status: " + InputFilters.safeErrorMessage(ex, "Unexpected error."),
+                        "Error", JOptionPane.ERROR_MESSAGE);
             }
         }
     }
@@ -258,14 +316,14 @@ public final class UserManagementPanel extends JPanel {
     private void onResetPassword() {
         int selectedRow = userTable.getSelectedRow();
         if (selectedRow < 0) {
-            JOptionPane.showMessageDialog(this, "Please select a user to reset password.", "Select User", JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(this, "Select an account to reset its password.", "Select a staff account", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         User targetUser = tableModel.getUserAt(selectedRow);
         ResetPasswordDialog dialog = new ResetPasswordDialog(getParentFrame(), context, currentUser, targetUser);
         dialog.setVisible(true);
         if (dialog.isSaved()) {
-            JOptionPane.showMessageDialog(this, "Password for '" + targetUser.username() + "' has been reset.", "Success", JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(this, "Password for '" + targetUser.username() + "' has been reset.", "Password reset", JOptionPane.INFORMATION_MESSAGE);
             loadData();
         }
     }
@@ -273,31 +331,42 @@ public final class UserManagementPanel extends JPanel {
     private void onChangeRole() {
         int selectedRow = userTable.getSelectedRow();
         if (selectedRow < 0) {
-            JOptionPane.showMessageDialog(this, "Please select a user to change role.", "Select User", JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(this, "Select an account to change its role.", "Select a staff account", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         User targetUser = tableModel.getUserAt(selectedRow);
 
-        Role newRole = (Role) JOptionPane.showInputDialog(this,
-                "Select new role for '" + targetUser.username() + "':",
-                "Change Role",
+        if (targetUser.id() != null && targetUser.id().equals(currentUser.id())) {
+            JOptionPane.showMessageDialog(this, "You cannot change your own role.", "Action not allowed", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
+        Role[] roles = Role.values();
+        String[] roleNames = java.util.Arrays.stream(roles).map(DisplayLabels::role).toArray(String[]::new);
+        Object selected = JOptionPane.showInputDialog(this,
+                "Choose a role for " + targetUser.username() + ".",
+                "Change role",
                 JOptionPane.QUESTION_MESSAGE,
                 null,
-                Role.values(),
-                targetUser.role());
+                roleNames,
+                DisplayLabels.role(targetUser.role()));
+        int roleIndex = java.util.Arrays.asList(roleNames).indexOf(selected);
+        Role newRole = roleIndex >= 0 ? roles[roleIndex] : null;
 
         if (newRole != null && newRole != targetUser.role()) {
             try {
                 context.userService().changeRole(targetUser.id(), newRole, currentUser.id(), currentUser.username());
                 loadData();
             } catch (Exception ex) {
-                JOptionPane.showMessageDialog(this, "Error changing role: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+                JOptionPane.showMessageDialog(this,
+                        "Error changing role: " + InputFilters.safeErrorMessage(ex, "Unexpected error."),
+                        "Error", JOptionPane.ERROR_MESSAGE);
             }
         }
     }
 
     private static final class UserTableModel extends AbstractTableModel {
-        private static final String[] COLUMNS = {"ID", "Username", "Display Name", "Role", "Photo", "Status", "Failed Logins", "Locked Until"};
+        private static final String[] COLUMNS = {"ID", "Username", "Staff name", "Role", "Photo", "Sign-in access", "Failed attempts", "Locked until"};
         private List<User> users = new ArrayList<>();
 
         void setUsers(List<User> users) {
@@ -323,7 +392,7 @@ public final class UserManagementPanel extends JPanel {
                 case 0 -> u.id();
                 case 1 -> u.username();
                 case 2 -> u.displayName();
-                case 3 -> u.role().name();
+                case 3 -> DisplayLabels.role(u.role());
                 case 4 -> u.photoPath() != null ? "Yes" : "No";
                 case 5 -> u.active() ? "Active" : "Disabled";
                 case 6 -> u.failedLoginAttempts();
@@ -345,7 +414,7 @@ public final class UserManagementPanel extends JPanel {
             this.currentStatus = value != null ? value.toString() : "";
             this.isRowSelected = isSelected;
             setHorizontalAlignment(SwingConstants.CENTER);
-            setFont(new Font(Font.SANS_SERIF, Font.BOLD, 11));
+            setFont(AppTheme.titleFont(11));
             setOpaque(false);
 
             if ("Active".equalsIgnoreCase(currentStatus)) {

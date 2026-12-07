@@ -8,11 +8,13 @@ import com.restaurant.pos.model.OrderType;
 import com.restaurant.pos.model.User;
 import com.restaurant.pos.service.SalesReport;
 import com.restaurant.pos.service.TopSellingItem;
-import com.restaurant.pos.ui.components.KpiCard;
-import com.restaurant.pos.ui.components.StripedTableCellRenderer;
-import com.restaurant.pos.ui.format.MoneyFormatter;
+import com.restaurant.pos.ui.components.EmptyStateTable;
+import com.restaurant.pos.ui.components.SquirclePanel;
+import com.restaurant.pos.ui.format.DisplayLabels;
 import com.restaurant.pos.ui.theme.AppTheme;
 import com.restaurant.pos.ui.theme.Icons;
+import com.restaurant.pos.ui.theme.Squircle;
+import com.restaurant.pos.util.MoneyFormatter;
 import net.miginfocom.swing.MigLayout;
 
 import javax.swing.BorderFactory;
@@ -22,17 +24,15 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.SwingConstants;
-import javax.swing.Timer;
 import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.TableCellRenderer;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Cursor;
-import java.awt.Font;
+import java.awt.Dimension;
 import java.awt.Graphics;
-import java.awt.Graphics2D;
-import java.awt.RenderingHints;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -42,27 +42,19 @@ import java.util.List;
 
 public final class DashboardPanel extends JPanel {
 
-    private static final DateTimeFormatter TIME_FORMATTER =
-            DateTimeFormatter.ofPattern("hh:mm:ss a").withZone(ZoneId.systemDefault());
     private static final DateTimeFormatter DATE_FORMATTER =
             DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy").withZone(ZoneId.systemDefault());
     private static final DateTimeFormatter ORDER_TIME_FORMAT =
-            DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault());
+            DateTimeFormatter.ofPattern("MM/dd HH:mm").withZone(ZoneId.systemDefault());
 
     private final AppContext context;
-    private final User currentUser;
 
     private final JLabel dateLabel = new JLabel();
-    private final JLabel timeLabel = new JLabel();
-    private final JLabel lastUpdatedLabel = new JLabel("Updated: Just now");
-    private final Timer clockTimer;
-
-    private final KpiCard salesCard        = new KpiCard("Today's Sales",   null, Icons.reports(AppTheme.ACCENT, 15));
-    private final KpiCard revenueCard      = new KpiCard("Net Revenue",      null, Icons.trendingUp(AppTheme.SUCCESS, 15));
-    private final KpiCard transactionsCard  = new KpiCard("Transactions",    null, Icons.orders(AppTheme.TEXT_SECONDARY, 15));
-    private final KpiCard itemsSoldCard    = new KpiCard("Items Sold",       null, Icons.shoppingBag(AppTheme.TEXT_SECONDARY, 15));
-    private final KpiCard aovCard          = new KpiCard("Avg Order Value", null, Icons.percent(AppTheme.TEXT_SECONDARY, 15));
-    private final KpiCard topItemCard      = new KpiCard("Top Selling Item", null, Icons.star(AppTheme.TEXT_SECONDARY, 15));
+    private final JButton refreshButton = new JButton("Refresh");
+    private final Metric grossSales = new Metric("Gross sales");
+    private final Metric netRevenue = new Metric("Net revenue");
+    private final Metric completedOrders = new Metric("Completed orders");
+    private final Metric averageOrder = new Metric("Average order");
 
     private final DailySalesChart salesChart = new DailySalesChart();
     private DailySalesChart.ChartMode activeChartMode = DailySalesChart.ChartMode.DAILY;
@@ -73,29 +65,30 @@ public final class DashboardPanel extends JPanel {
     private final RecentOrdersTableModel recentOrdersModel = new RecentOrdersTableModel();
     private final TopSellingTableModel topSellingModel = new TopSellingTableModel();
 
-    private final JLabel summaryVatVal       = new JLabel("₱0.00");
-    private final JLabel summaryDiscountVal  = new JLabel("₱0.00");
+    private final JLabel summaryItemsVal = new JLabel("0");
+    private final JLabel summaryVatVal       = new JLabel(MoneyFormatter.format(Money.ZERO));
+    private final JLabel summaryDiscountVal  = new JLabel(MoneyFormatter.format(Money.ZERO));
     private final JLabel summaryVoidVal      = new JLabel("0");
     private final JLabel summaryAvgItemsVal  = new JLabel("0.0");
-    private final JLabel summaryChannelVal   = new JLabel("0 Dine-In / 0 Take-Out");
+    private final JLabel summaryChannelVal   = new JLabel("0 / 0");
 
     public DashboardPanel(AppContext context, User currentUser) {
-        super(new MigLayout("insets 16 20 16 20, fill, hidemode 3", "[grow, fill]", "[][][grow 56, fill][grow 44, fill]"));
+        super(new MigLayout("insets 18 20 18 20, fill", "[grow,fill]", "[][][grow,fill]"));
         this.context = context;
-        this.currentUser = currentUser;
 
         setBackground(AppTheme.BACKGROUND);
 
         add(buildHeader(), "growx, wrap, gapbottom 12");
-        add(buildKpiGrid(), "growx, wrap, gapbottom 14");
-        add(buildRow2(), "grow, push, wrap, gapbottom 14");
-        add(buildRow3(), "grow, push");
-
-        clockTimer = new Timer(1000, e -> updateClock());
-        clockTimer.start();
-        updateClock();
+        add(buildMetricsStrip(), "growx, wrap, gapbottom 12");
+        add(buildOverview(), "grow");
 
         refresh();
+        addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentShown(java.awt.event.ComponentEvent e) {
+                refresh();
+            }
+        });
     }
 
     public DashboardPanel(AppContext context) {
@@ -109,95 +102,63 @@ public final class DashboardPanel extends JPanel {
         JPanel titleBox = new JPanel(new MigLayout("insets 0, wrap 1, gapy 2"));
         titleBox.setOpaque(false);
 
-        JLabel title = new JLabel("Executive Dashboard");
+        JLabel title = new JLabel("Sales today");
         title.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_DASHBOARD_TITLE));
         title.setForeground(AppTheme.TEXT_PRIMARY);
 
-        JLabel subtitle = new JLabel("Real-time operational summary and performance metrics");
-        subtitle.setFont(AppTheme.captionFont());
-        subtitle.setForeground(AppTheme.TEXT_SECONDARY);
-
-        titleBox.add(title);
-        titleBox.add(subtitle);
+        dateLabel.setFont(AppTheme.captionFont());
+        dateLabel.setForeground(AppTheme.TEXT_SECONDARY);
+        titleBox.add(title, "growx");
+        titleBox.add(dateLabel, "growx");
         header.add(titleBox, "growx");
 
-        JPanel rightBox = new JPanel(new MigLayout("insets 0, aligny center", "[]18[]18[]14[]"));
-        rightBox.setOpaque(false);
-
-        dateLabel.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 12));
-        dateLabel.setForeground(AppTheme.TEXT_PRIMARY);
-
-        timeLabel.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 13));
-        timeLabel.setForeground(AppTheme.ACCENT);
-
-        lastUpdatedLabel.setFont(AppTheme.captionFont());
-        lastUpdatedLabel.setForeground(AppTheme.TEXT_MUTED);
-
-        JButton refreshBtn = new JButton("Refresh");
-        refreshBtn.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 12));
-        refreshBtn.setIcon(Icons.refresh(Color.WHITE, 14));
-        refreshBtn.setIconTextGap(8);
-        refreshBtn.setBackground(AppTheme.PRIMARY);
-        refreshBtn.setForeground(Color.WHITE);
-        refreshBtn.setFocusPainted(false);
-        refreshBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        refreshBtn.setBorder(BorderFactory.createEmptyBorder(7, 16, 7, 16));
-        refreshBtn.addActionListener(e -> refresh());
-
-        rightBox.add(dateLabel);
-        rightBox.add(timeLabel);
-        rightBox.add(lastUpdatedLabel);
-        rightBox.add(refreshBtn, "h 36!");
-
-        header.add(rightBox, "align right");
+        refreshButton.setFont(AppTheme.boldBodyFont());
+        refreshButton.setIcon(Icons.refresh(AppTheme.TEXT_SECONDARY, 14));
+        refreshButton.setIconTextGap(7);
+        refreshButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        refreshButton.addActionListener(e -> refresh());
+        header.add(refreshButton, "h 34!, align right");
         return header;
     }
 
-    private JPanel buildKpiGrid() {
-        JPanel kpiGrid = new JPanel(new MigLayout("insets 0, fillx", "[grow, fill]12[grow, fill]12[grow, fill]12[grow, fill]12[grow, fill]12[grow, fill]", "[]"));
-        kpiGrid.setOpaque(false);
-
-        kpiGrid.add(salesCard, "h 112!");
-        kpiGrid.add(revenueCard, "h 112!");
-        kpiGrid.add(transactionsCard, "h 112!");
-        kpiGrid.add(itemsSoldCard, "h 112!");
-        kpiGrid.add(aovCard, "h 112!");
-        kpiGrid.add(topItemCard, "h 112!");
-
-        return kpiGrid;
+    private JPanel buildMetricsStrip() {
+        JPanel strip = new SquirclePanel(new MigLayout(
+                "insets 10 16, fillx, gapx 15",
+                "[grow,fill,sg metric]1[grow,fill,sg metric]1[grow,fill,sg metric]1[grow,fill,sg metric]"));
+        List<Metric> metrics = List.of(grossSales, netRevenue, completedOrders, averageOrder);
+        for (int i = 0; i < metrics.size(); i++) {
+            if (i > 0) {
+                metrics.get(i).setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createMatteBorder(0, 1, 0, 0, AppTheme.BORDER),
+                        BorderFactory.createEmptyBorder(0, 14, 0, 0)));
+            }
+            strip.add(metrics.get(i), "growx");
+        }
+        return strip;
     }
 
-    private JPanel buildRow2() {
-        JPanel row = new JPanel(new MigLayout("insets 0, fill", "[grow 58, fill]14[grow 42, fill]", "[fill]"));
-        row.setOpaque(false);
-
-        row.add(buildChartSection(), "grow");
-        row.add(buildRecentTransactionsSection(), "grow");
-
-        return row;
+    private JPanel buildOverview() {
+        JPanel overview = new JPanel(new MigLayout(
+                "insets 0, fill, wrap 2", "[grow 53,fill]14[grow 47,fill]", "[232::,grow,fill]14[236::,grow,fill]"));
+        overview.setOpaque(false);
+        overview.add(buildChartSection(), "grow");
+        overview.add(buildRecentTransactionsSection(), "grow");
+        overview.add(buildTopSellingSection(), "grow");
+        overview.add(buildTodaysSummarySection(), "grow");
+        return overview;
     }
 
     private JPanel buildChartSection() {
-        JPanel panel = new JPanel(new BorderLayout(0, 8));
+        JPanel panel = new SquirclePanel(new BorderLayout(0, 8));
         panel.setBackground(AppTheme.CARD);
         panel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(AppTheme.BORDER, 1),
+                Squircle.border(AppTheme.BORDER, Squircle.PANEL_RADIUS),
                 BorderFactory.createEmptyBorder(14, 16, 14, 16)));
 
         JPanel headerBar = new JPanel(new BorderLayout());
         headerBar.setOpaque(false);
 
-        JPanel titleArea = new JPanel(new MigLayout("insets 0, wrap 1, gapy 1"));
-        titleArea.setOpaque(false);
-        JLabel title = new JLabel("Sales Performance");
-        title.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_SECTION_HEADER));
-        title.setForeground(AppTheme.TEXT_PRIMARY);
-        JLabel sub = new JLabel("Revenue trends across selected interval");
-        sub.setFont(AppTheme.captionFont());
-        sub.setForeground(AppTheme.TEXT_MUTED);
-        titleArea.add(title);
-        titleArea.add(sub);
-        headerBar.add(titleArea, BorderLayout.WEST);
+        headerBar.add(sectionTitle("Sales trend"), BorderLayout.WEST);
 
         JPanel btnGroupPanel = new JPanel(new MigLayout("insets 0", "[]6[]6[]"));
         btnGroupPanel.setOpaque(false);
@@ -206,9 +167,9 @@ public final class DashboardPanel extends JPanel {
         stylePeriodButton(btnWeekly, DailySalesChart.ChartMode.WEEKLY);
         stylePeriodButton(btnMonthly, DailySalesChart.ChartMode.MONTHLY);
 
-        btnGroupPanel.add(btnDaily, "h 28!");
-        btnGroupPanel.add(btnWeekly, "h 28!");
-        btnGroupPanel.add(btnMonthly, "h 28!");
+        btnGroupPanel.add(btnDaily, "h 26!");
+        btnGroupPanel.add(btnWeekly, "h 26!");
+        btnGroupPanel.add(btnMonthly, "h 26!");
 
         headerBar.add(btnGroupPanel, BorderLayout.EAST);
         panel.add(headerBar, BorderLayout.NORTH);
@@ -218,7 +179,7 @@ public final class DashboardPanel extends JPanel {
     }
 
     private void stylePeriodButton(JButton button, DailySalesChart.ChartMode mode) {
-        button.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 11));
+        button.setFont(AppTheme.titleFont(11));
         button.setFocusPainted(false);
         button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 
@@ -239,188 +200,155 @@ public final class DashboardPanel extends JPanel {
             button.setForeground(Color.WHITE);
             button.setBorder(BorderFactory.createEmptyBorder(4, 12, 4, 12));
         } else {
-            button.setBackground(AppTheme.BORDER_SUBTLE);
+            button.setBackground(AppTheme.CARD);
             button.setForeground(AppTheme.TEXT_SECONDARY);
             button.setBorder(BorderFactory.createEmptyBorder(4, 12, 4, 12));
         }
     }
 
     private JPanel buildRecentTransactionsSection() {
-        JPanel panel = new JPanel(new BorderLayout(0, 8));
+        JPanel panel = new SquirclePanel(new BorderLayout(0, 8));
         panel.setBackground(AppTheme.CARD);
         panel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(AppTheme.BORDER, 1),
+                Squircle.border(AppTheme.BORDER, Squircle.PANEL_RADIUS),
                 BorderFactory.createEmptyBorder(14, 16, 14, 16)));
 
         JPanel header = new JPanel(new BorderLayout());
         header.setOpaque(false);
 
-        JLabel title = new JLabel("Recent Transactions");
-        title.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_SECTION_HEADER));
-        title.setForeground(AppTheme.TEXT_PRIMARY);
-
-        JLabel subtitle = new JLabel("Latest 15 Orders");
-        subtitle.setFont(AppTheme.captionFont());
-        subtitle.setForeground(AppTheme.TEXT_MUTED);
-
-        header.add(title, BorderLayout.WEST);
-        header.add(subtitle, BorderLayout.EAST);
+        header.add(sectionTitle("Recent orders"), BorderLayout.WEST);
         panel.add(header, BorderLayout.NORTH);
 
-        JTable table = new JTable(recentOrdersModel);
-        table.setRowHeight(36);
-        table.getTableHeader().setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_TABLE_HEADER));
-        table.setFont(AppTheme.bodyFont());
-        table.setFillsViewportHeight(true);
+        JTable table = dashboardTable(recentOrdersModel, "No recent orders.",
+                SwingConstants.LEFT, SwingConstants.LEFT, SwingConstants.LEFT, SwingConstants.LEFT,
+                SwingConstants.RIGHT, SwingConstants.CENTER);
+        table.getColumnModel().getColumn(5).setCellRenderer(new StatusRenderer());
 
-        StripedTableCellRenderer.apply(table);
-        for (int i = 0; i < 5; i++) {
-            setColumnAlignment(table, i, SwingConstants.CENTER);
-        }
-        table.getColumnModel().getColumn(5).setCellRenderer(new RoundedPillStatusRenderer());
+        table.getColumnModel().getColumn(0).setPreferredWidth(70);
+        table.getColumnModel().getColumn(1).setPreferredWidth(82);
+        table.getColumnModel().getColumn(2).setPreferredWidth(90);
+        table.getColumnModel().getColumn(3).setPreferredWidth(70);
+        table.getColumnModel().getColumn(4).setPreferredWidth(82);
+        table.getColumnModel().getColumn(5).setPreferredWidth(80);
 
-        table.getColumnModel().getColumn(0).setPreferredWidth(75);
-        table.getColumnModel().getColumn(1).setPreferredWidth(55);
-        table.getColumnModel().getColumn(2).setPreferredWidth(95);
-        table.getColumnModel().getColumn(3).setPreferredWidth(75);
-        table.getColumnModel().getColumn(4).setPreferredWidth(85);
-        table.getColumnModel().getColumn(5).setPreferredWidth(85);
-
-        JScrollPane scrollPane = new JScrollPane(table);
-        scrollPane.setBorder(BorderFactory.createLineBorder(AppTheme.BORDER));
-        panel.add(scrollPane, BorderLayout.CENTER);
+        panel.add(tableScrollPane(table), BorderLayout.CENTER);
 
         return panel;
     }
 
-    private JPanel buildRow3() {
-        JPanel row = new JPanel(new MigLayout("insets 0, fill", "[grow 58, fill]14[grow 42, fill]", "[fill]"));
-        row.setOpaque(false);
-
-        row.add(buildTopSellingSection(), "grow");
-        row.add(buildTodaysSummarySection(), "grow");
-
-        return row;
-    }
-
     private JPanel buildTopSellingSection() {
-        JPanel panel = new JPanel(new BorderLayout(0, 8));
+        JPanel panel = new SquirclePanel(new BorderLayout(0, 8));
         panel.setBackground(AppTheme.CARD);
         panel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(AppTheme.BORDER, 1),
+                Squircle.border(AppTheme.BORDER, Squircle.PANEL_RADIUS),
                 BorderFactory.createEmptyBorder(14, 16, 14, 16)));
 
         JPanel header = new JPanel(new BorderLayout());
         header.setOpaque(false);
 
-        JLabel title = new JLabel("Top Selling Items");
-        title.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_SECTION_HEADER));
-        title.setForeground(AppTheme.TEXT_PRIMARY);
-
-        JLabel sub = new JLabel("Ranked by Quantity");
-        sub.setFont(AppTheme.captionFont());
-        sub.setForeground(AppTheme.TEXT_MUTED);
-
-        header.add(title, BorderLayout.WEST);
-        header.add(sub, BorderLayout.EAST);
+        header.add(sectionTitle("Top selling items"), BorderLayout.WEST);
         panel.add(header, BorderLayout.NORTH);
 
-        JTable table = new JTable(topSellingModel);
-        table.setRowHeight(36);
-        table.getTableHeader().setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_TABLE_HEADER));
-        table.setFont(AppTheme.bodyFont());
-        table.setFillsViewportHeight(true);
-
-        StripedTableCellRenderer.apply(table);
-        for (int i = 0; i < 4; i++) {
-            setColumnAlignment(table, i, SwingConstants.CENTER);
-        }
-
-        table.getColumnModel().getColumn(0).setPreferredWidth(35);
-        table.getColumnModel().getColumn(1).setPreferredWidth(190);
-        table.getColumnModel().getColumn(2).setPreferredWidth(70);
-        table.getColumnModel().getColumn(3).setPreferredWidth(95);
-
-        JScrollPane scrollPane = new JScrollPane(table);
-        scrollPane.setBorder(BorderFactory.createLineBorder(AppTheme.BORDER));
-        panel.add(scrollPane, BorderLayout.CENTER);
-
+        JTable table = dashboardTable(topSellingModel, "Items appear here after the first sale.",
+                SwingConstants.LEFT, SwingConstants.RIGHT, SwingConstants.RIGHT);
+        table.getColumnModel().getColumn(0).setPreferredWidth(155);
+        table.getColumnModel().getColumn(1).setPreferredWidth(46);
+        table.getColumnModel().getColumn(2).setPreferredWidth(85);
+        panel.add(tableScrollPane(table), BorderLayout.CENTER);
         return panel;
     }
 
     private JPanel buildTodaysSummarySection() {
-        JPanel panel = new JPanel(new BorderLayout(0, 8));
-        panel.setBackground(AppTheme.CARD);
+        JPanel panel = new SquirclePanel(new BorderLayout(0, 8));
         panel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(AppTheme.BORDER, 1),
+                Squircle.border(AppTheme.BORDER, Squircle.PANEL_RADIUS),
                 BorderFactory.createEmptyBorder(14, 16, 14, 16)));
+        panel.add(sectionTitle("Today's summary"), BorderLayout.NORTH);
 
-        JPanel header = new JPanel(new BorderLayout());
-        header.setOpaque(false);
-
-        JLabel title = new JLabel("Today's Summary");
-        title.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_SECTION_HEADER));
-        title.setForeground(AppTheme.TEXT_PRIMARY);
-        header.add(title, BorderLayout.WEST);
-
-        panel.add(header, BorderLayout.NORTH);
-
-        JPanel listPanel = new JPanel(new MigLayout("insets 6 2 6 2, fillx, wrap 1", "[grow, fill]", "[]6[]6[]6[]6[]"));
-        listPanel.setOpaque(false);
-
-        listPanel.add(createSummaryItem("VAT Collected", summaryVatVal, Icons.percent(AppTheme.TEXT_SECONDARY, 14)));
-        listPanel.add(createSummaryItem("Discounts Given", summaryDiscountVal, Icons.shoppingBag(AppTheme.TEXT_SECONDARY, 14)));
-        listPanel.add(createSummaryItem("Voided Orders", summaryVoidVal, Icons.xCircle(AppTheme.DANGER, 14)));
-        listPanel.add(createSummaryItem("Average Items / Order", summaryAvgItemsVal, Icons.utensils(AppTheme.TEXT_SECONDARY, 14)));
-        listPanel.add(createSummaryItem("Order Channels", summaryChannelVal, Icons.store(AppTheme.TEXT_SECONDARY, 14)));
-
-        panel.add(listPanel, BorderLayout.CENTER);
+        JPanel rows = new JPanel(new MigLayout("insets 0, fillx, wrap 1, gapy 0", "[grow,fill]"));
+        rows.setOpaque(false);
+        rows.add(summaryRow("VAT collected", summaryVatVal));
+        rows.add(summaryRow("Discounts", summaryDiscountVal));
+        rows.add(summaryRow("Voided orders", summaryVoidVal));
+        rows.add(summaryRow("Items sold", summaryItemsVal));
+        rows.add(summaryRow("Items per order", summaryAvgItemsVal));
+        rows.add(summaryRow("Dine-in / takeout", summaryChannelVal));
+        panel.add(rows, BorderLayout.CENTER);
         return panel;
     }
 
-    private JPanel createSummaryItem(String labelText, JLabel valueLabel, javax.swing.Icon icon) {
-        JPanel row = new JPanel(new MigLayout("insets 6 10 6 10, fillx", "[]8[grow][right]")) {
-            @Override
-            protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(Color.decode("#F8FAFC"));
-                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 6, 6);
-                g2.dispose();
-                super.paintComponent(g);
-            }
-        };
+    private static JPanel summaryRow(String text, JLabel value) {
+        JPanel row = new JPanel(new MigLayout("insets 0, fillx", "[grow,fill][right]"));
         row.setOpaque(false);
-
-        if (icon != null) {
-            row.add(new JLabel(icon));
-        }
-
-        JLabel label = new JLabel(labelText);
-        label.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
+        row.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, AppTheme.BORDER_SUBTLE),
+                BorderFactory.createEmptyBorder(5, 0, 5, 3)));
+        JLabel label = new JLabel(text);
         label.setForeground(AppTheme.TEXT_SECONDARY);
-        row.add(label, "growx");
-
-        valueLabel.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 12));
-        valueLabel.setForeground(AppTheme.TEXT_PRIMARY);
-        row.add(valueLabel);
-
+        value.setFont(AppTheme.boldBodyFont());
+        value.setForeground(AppTheme.TEXT_PRIMARY);
+        value.setHorizontalAlignment(SwingConstants.RIGHT);
+        value.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 4));
+        row.add(label);
+        row.add(value, "growx, wmin 110");
         return row;
     }
 
-    private void updateClock() {
-        Instant now = Instant.now();
-        dateLabel.setText(DATE_FORMATTER.format(now));
-        timeLabel.setText(TIME_FORMATTER.format(now));
+    private static JLabel sectionTitle(String text) {
+        JLabel title = new JLabel(text);
+        title.setFont(AppTheme.sectionFont(AppTheme.FONT_SIZE_SECTION_HEADER));
+        title.setForeground(AppTheme.TEXT_PRIMARY);
+        return title;
     }
 
-    private void refresh() {
+    private static JTable dashboardTable(AbstractTableModel model, String emptyMessage, int... alignments) {
+        JTable table = new EmptyStateTable(model, emptyMessage);
+        table.setFont(AppTheme.bodyFont());
+        table.setRowHeight(31);
+        table.setIntercellSpacing(new Dimension(0, 1));
+        table.setShowGrid(false);
+        table.setShowHorizontalLines(true);
+        table.setGridColor(AppTheme.BORDER_SUBTLE);
+        table.setBackground(AppTheme.CARD);
+        for (int column = 0; column < alignments.length; column++) {
+            DefaultTableCellRenderer renderer = new DefaultTableCellRenderer();
+            renderer.setHorizontalAlignment(alignments[column]);
+            renderer.setBorder(BorderFactory.createEmptyBorder(0, 4, 0, 4));
+            table.getColumnModel().getColumn(column).setCellRenderer(renderer);
+        }
+        var header = table.getTableHeader();
+        header.setFont(AppTheme.boldBodyFont());
+        header.setForeground(AppTheme.TEXT_SECONDARY);
+        header.setPreferredSize(new Dimension(0, 31));
+        header.setReorderingAllowed(false);
+        TableCellRenderer delegate = header.getDefaultRenderer();
+        header.setDefaultRenderer((source, value, selected, focused, row, column) -> {
+            Component cell = delegate.getTableCellRendererComponent(source, value, selected, focused, row, column);
+            if (cell instanceof JLabel label && column >= 0) {
+                label.setHorizontalAlignment(alignments[column]);
+                label.setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createMatteBorder(0, 0, 1, 0, AppTheme.BORDER),
+                        BorderFactory.createEmptyBorder(0, 4, 0, 4)));
+            }
+            return cell;
+        });
+        return table;
+    }
+
+    private static JScrollPane tableScrollPane(JTable table) {
+        JScrollPane scroll = new JScrollPane(table);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        return scroll;
+    }
+
+    public void refresh() {
         LocalDate today = LocalDate.now();
         ZoneId zone = ZoneId.systemDefault();
         Instant startOfToday = today.atStartOfDay(zone).toInstant();
         Instant now = Instant.now();
+        Instant exclusiveEnd = now.plusMillis(1);
 
-        SalesReport todayReport = context.reportService().salesReport(startOfToday, now);
+        SalesReport todayReport = context.reportService().salesReport(startOfToday, exclusiveEnd);
 
         LocalTime nowTime = LocalTime.now();
         LocalDate lastWeekDate = today.minusWeeks(1);
@@ -442,66 +370,48 @@ public final class DashboardPanel extends JPanel {
             }
         }
 
-        salesCard.setValue(MoneyFormatter.format(todayReport.grossRevenue()));
-        revenueCard.setValue(MoneyFormatter.format(todayReport.netRevenue()));
-        transactionsCard.setValue(String.valueOf(todayReport.orderCount()));
-        itemsSoldCard.setValue(String.valueOf(todayReport.itemsSold()));
+        dateLabel.setText(DATE_FORMATTER.format(now));
+        Money average = todayReport.orderCount() > 0
+                ? Money.ofMinorUnits(todayReport.grossRevenue().toMinorUnits() / todayReport.orderCount())
+                : Money.ZERO;
+        grossSales.setValue(MoneyFormatter.format(todayReport.grossRevenue()));
+        netRevenue.setValue(MoneyFormatter.format(todayReport.netRevenue()));
+        completedOrders.setValue(String.valueOf(todayReport.orderCount()));
+        averageOrder.setValue(MoneyFormatter.format(average));
+        summaryItemsVal.setText(String.valueOf(todayReport.itemsSold()));
+        summaryItemsVal.getAccessibleContext().setAccessibleDescription("Items from completed orders today");
 
-        Money aovToday = todayReport.orderCount() > 0 ?
-                Money.ofMinorUnits(todayReport.grossRevenue().toMinorUnits() / todayReport.orderCount()) : Money.ZERO;
-        aovCard.setValue(MoneyFormatter.format(aovToday));
-
-        if (baselineReport != null && baselineReport.orderCount() > 0) {
-            double salesPct = calcPctChange(todayReport.grossRevenue().toMinorUnits(), baselineReport.grossRevenue().toMinorUnits());
-            salesCard.setChangeText(formatPctBadge(salesPct) + " " + baselineLabel, salesPct >= 0);
-
-            double netPct = calcPctChange(todayReport.netRevenue().toMinorUnits(), baselineReport.netRevenue().toMinorUnits());
-            revenueCard.setChangeText(formatPctBadge(netPct) + " " + baselineLabel, netPct >= 0);
-
-            int countDiff = todayReport.orderCount() - baselineReport.orderCount();
-            String countText = (countDiff >= 0 ? "+" + countDiff : String.valueOf(countDiff)) + " " + baselineLabel;
-            transactionsCard.setChangeText(countText, countDiff >= 0);
-
-            int itemsDiff = todayReport.itemsSold() - baselineReport.itemsSold();
-            String itemsText = (itemsDiff >= 0 ? "+" + itemsDiff : String.valueOf(itemsDiff)) + " " + baselineLabel;
-            itemsSoldCard.setChangeText(itemsText, itemsDiff >= 0);
-
-            Money aovBaseline = baselineReport.orderCount() > 0 ?
-                    Money.ofMinorUnits(baselineReport.grossRevenue().toMinorUnits() / baselineReport.orderCount()) : Money.ZERO;
-            double aovPct = calcPctChange(aovToday.toMinorUnits(), aovBaseline.toMinorUnits());
-            aovCard.setChangeText(formatPctBadge(aovPct) + " " + baselineLabel, aovPct >= 0);
-        } else {
-            salesCard.setChangeText("Standard Day Target", AppTheme.TEXT_MUTED);
-            revenueCard.setChangeText("After VAT and Discounts", AppTheme.TEXT_MUTED);
-            transactionsCard.setChangeText("Completed Orders", AppTheme.TEXT_MUTED);
-            itemsSoldCard.setChangeText("Total Units Sold", AppTheme.TEXT_MUTED);
-            aovCard.setChangeText("Average per Order", AppTheme.TEXT_MUTED);
+        boolean hasBaseline = baselineReport.orderCount() > 0;
+        grossSales.setDetail(hasBaseline
+                ? formatPctBadge(calcPctChange(todayReport.grossRevenue().toMinorUnits(),
+                        baselineReport.grossRevenue().toMinorUnits())) + " " + baselineLabel
+                : "Total charged on paid orders, including VAT");
+        netRevenue.setDetail(hasBaseline
+                ? formatPctBadge(calcPctChange(todayReport.netRevenue().toMinorUnits(),
+                        baselineReport.netRevenue().toMinorUnits())) + " " + baselineLabel
+                : "Revenue after VAT and discounts");
+        completedOrders.setDetail(hasBaseline
+                ? String.format("%+d orders %s", todayReport.orderCount() - baselineReport.orderCount(), baselineLabel)
+                : "Paid orders today");
+        long baselineAverage = hasBaseline ? baselineReport.grossRevenue().toMinorUnits() / baselineReport.orderCount() : 0;
+        averageOrder.setDetail(hasBaseline
+                ? formatPctBadge(calcPctChange(average.toMinorUnits(), baselineAverage)) + " " + baselineLabel
+                : "Gross sales divided by completed orders");
+        if (hasBaseline) {
+            summaryItemsVal.getAccessibleContext().setAccessibleDescription(String.format("%+d items %s",
+                    todayReport.itemsSold() - baselineReport.itemsSold(), baselineLabel));
         }
 
-        List<TopSellingItem> topItems = todayReport.topSellingItems();
-        if (topItems.isEmpty()) {
-            Instant thirtyDaysAgo = today.minusDays(30).atStartOfDay(zone).toInstant();
-            topItems = context.reportService().salesReport(thirtyDaysAgo, now).topSellingItems();
-        }
-        if (!topItems.isEmpty()) {
-            TopSellingItem top1 = topItems.get(0);
-            topItemCard.setValue(top1.itemName());
-            topItemCard.setChangeText(top1.quantitySold() + " units (" + MoneyFormatter.format(top1.revenue()) + ")", AppTheme.TEXT_SECONDARY);
-        } else {
-            topItemCard.setValue("N/A");
-            topItemCard.setChangeText("No sales recorded", AppTheme.TEXT_MUTED);
-        }
-
-        topSellingModel.setItems(topItems);
+        topSellingModel.setItems(todayReport.topSellingItems());
 
         Instant thirtyDaysAgo = today.minusDays(30).atStartOfDay(zone).toInstant();
-        List<Order> recentOrders = context.orderService().findOrderHistory(thirtyDaysAgo, now);
+        List<Order> recentOrders = context.orderService().findOrderHistory(thirtyDaysAgo, exclusiveEnd);
         int orderLimit = Math.min(15, recentOrders.size());
         recentOrdersModel.setOrders(recentOrders.subList(0, orderLimit));
 
         summaryVatVal.setText(MoneyFormatter.format(todayReport.vatCollected()));
 
-        List<Order> todayOrders = context.orderService().findOrderHistory(startOfToday, now);
+        List<Order> todayOrders = context.orderService().findOrderHistory(startOfToday, exclusiveEnd);
         Money todayDiscounts = Money.ZERO;
         long dineInCount = 0;
         long takeOutCount = 0;
@@ -515,17 +425,18 @@ public final class DashboardPanel extends JPanel {
         }
         summaryDiscountVal.setText(MoneyFormatter.format(todayDiscounts));
 
-        List<Order> voidedOrders = context.reportService().voidReport(startOfToday, now);
+        List<Order> voidedOrders = context.reportService().voidReport(startOfToday, exclusiveEnd);
         summaryVoidVal.setText(String.valueOf(voidedOrders.size()));
 
         double avgItems = todayReport.orderCount() > 0 ? (double) todayReport.itemsSold() / todayReport.orderCount() : 0.0;
         summaryAvgItemsVal.setText(String.format("%.1f", avgItems));
 
-        summaryChannelVal.setText(dineInCount + " Dine-In / " + takeOutCount + " Take-Out");
+        summaryChannelVal.setText(dineInCount + " / " + takeOutCount);
 
         loadChartData();
 
-        lastUpdatedLabel.setText("Updated: " + LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")));
+        refreshButton.getAccessibleContext().setAccessibleDescription(
+                "Last refreshed at " + LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")));
     }
 
     private void loadChartData() {
@@ -585,14 +496,33 @@ public final class DashboardPanel extends JPanel {
         }
     }
 
-    private static void setColumnAlignment(JTable table, int column, int alignment) {
-        DefaultTableCellRenderer renderer = new DefaultTableCellRenderer();
-        renderer.setHorizontalAlignment(alignment);
-        table.getColumnModel().getColumn(column).setCellRenderer(renderer);
+    private static final class Metric extends JPanel {
+        private final JLabel label;
+        private final JLabel value = new JLabel("0");
+
+        Metric(String title) {
+            super(new MigLayout("insets 0, fillx, wrap 1, gapy 2", "[grow,fill]"));
+            setOpaque(false);
+            label = new JLabel(title);
+            label.setFont(AppTheme.captionFont());
+            label.setForeground(AppTheme.TEXT_SECONDARY);
+            value.setForeground(AppTheme.TEXT_PRIMARY);
+            add(label, "growx");
+            add(value, "growx");
+        }
+
+        void setValue(String text) {
+            value.setFont(AppTheme.titleFont(text.length() > 13 ? 19 : 24));
+            value.setText(text);
+        }
+
+        void setDetail(String detail) {
+            value.getAccessibleContext().setAccessibleDescription(detail);
+        }
     }
 
     private static final class TopSellingTableModel extends AbstractTableModel {
-        private static final String[] COLUMNS = {"#", "Item", "Qty Sold", "Revenue"};
+        private static final String[] COLUMNS = {"Item", "Sold", "Sales"};
         private List<TopSellingItem> items = List.of();
 
         void setItems(List<TopSellingItem> items) { this.items = items; fireTableDataChanged(); }
@@ -605,10 +535,9 @@ public final class DashboardPanel extends JPanel {
         public Object getValueAt(int row, int col) {
             TopSellingItem item = items.get(row);
             return switch (col) {
-                case 0 -> String.valueOf(row + 1);
-                case 1 -> item.itemName();
-                case 2 -> item.quantitySold();
-                case 3 -> MoneyFormatter.format(item.revenue());
+                case 0 -> item.itemName();
+                case 1 -> item.quantitySold();
+                case 2 -> MoneyFormatter.format(item.revenue());
                 default -> "";
             };
         }
@@ -631,70 +560,57 @@ public final class DashboardPanel extends JPanel {
                 case 0 -> o.orderNumber();
                 case 1 -> ORDER_TIME_FORMAT.format(o.placedAt());
                 case 2 -> o.cashierName();
-                case 3 -> o.orderType().displayName();
+                case 3 -> DisplayLabels.orderType(o.orderType());
                 case 4 -> MoneyFormatter.format(o.totalDue());
-                case 5 -> o.status().name();
+                case 5 -> o.status();
                 default -> "";
             };
         }
     }
 
-    private static final class RoundedPillStatusRenderer extends DefaultTableCellRenderer {
-        private String currentStatus = "";
-        private boolean isRowSelected = false;
+    private static final class StatusRenderer extends DefaultTableCellRenderer {
+        private Color chip = AppTheme.BORDER_SUBTLE;
 
         @Override
         public Component getTableCellRendererComponent(JTable table, Object value,
-                                                       boolean isSelected, boolean hasFocus,
-                                                       int row, int column) {
-            super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
-            this.currentStatus = value != null ? value.toString() : "";
-            this.isRowSelected = isSelected;
-            setHorizontalAlignment(SwingConstants.CENTER);
-            setFont(new Font(Font.SANS_SERIF, Font.BOLD, 11));
-            setOpaque(false);
-
-            if ("PAID".equalsIgnoreCase(currentStatus)) {
-                setForeground(AppTheme.SUCCESS);
-            } else if ("VOIDED".equalsIgnoreCase(currentStatus)) {
-                setForeground(AppTheme.DANGER);
-            } else {
-                setForeground(AppTheme.WARNING);
+                                                       boolean selected, boolean focused, int row, int column) {
+            super.getTableCellRendererComponent(table, value, selected, focused, row, column);
+            if (!(value instanceof OrderStatus status)) {
+                setText(value != null ? value.toString() : "");
+                setForeground(AppTheme.TEXT_PRIMARY);
+                chip = AppTheme.BORDER_SUBTLE;
+                setHorizontalAlignment(SwingConstants.CENTER);
+                setFont(AppTheme.titleFont(11));
+                setOpaque(false);
+                return this;
             }
+            setText(DisplayLabels.orderStatus(status));
+            setForeground(switch (status) {
+                case PAID -> AppTheme.SUCCESS;
+                case VOIDED -> AppTheme.DANGER;
+                case OPEN -> AppTheme.WARNING;
+            });
+            chip = switch (status) {
+                case PAID -> AppTheme.SUCCESS_BG;
+                case VOIDED -> AppTheme.DANGER_BG;
+                case OPEN -> AppTheme.WARNING_BG;
+            };
+            setHorizontalAlignment(SwingConstants.CENTER);
+            setFont(AppTheme.titleFont(11));
+            setOpaque(false);
             return this;
         }
 
         @Override
-        protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-
-            int w = getWidth();
-            int h = getHeight();
-            int pillW = 60;
-            int pillH = 22;
-            int x = (w - pillW) / 2;
-            int y = (h - pillH) / 2;
-
-            if ("PAID".equalsIgnoreCase(currentStatus)) {
-                g2.setColor(isRowSelected ? Color.decode("#BBF7D0") : AppTheme.SUCCESS_BG);
-                g2.fillRoundRect(x, y, pillW, pillH, 12, 12);
-                g2.setColor(AppTheme.SUCCESS_BORDER);
-                g2.drawRoundRect(x, y, pillW, pillH, 12, 12);
-            } else if ("VOIDED".equalsIgnoreCase(currentStatus)) {
-                g2.setColor(isRowSelected ? Color.decode("#FECACA") : AppTheme.DANGER_BG);
-                g2.fillRoundRect(x, y, pillW, pillH, 12, 12);
-                g2.setColor(AppTheme.DANGER_BORDER);
-                g2.drawRoundRect(x, y, pillW, pillH, 12, 12);
-            } else {
-                g2.setColor(isRowSelected ? Color.decode("#FDE68A") : AppTheme.WARNING_BG);
-                g2.fillRoundRect(x, y, pillW, pillH, 12, 12);
-                g2.setColor(AppTheme.WARNING_BORDER);
-                g2.drawRoundRect(x, y, pillW, pillH, 12, 12);
-            }
-
-            g2.dispose();
-            super.paintComponent(g);
+        protected void paintComponent(Graphics graphics) {
+            graphics.setColor(getBackground());
+            graphics.fillRect(0, 0, getWidth(), getHeight());
+            int width = Math.min(getWidth() - 4, getFontMetrics(getFont()).stringWidth(getText()) + 16);
+            int height = Math.min(getHeight() - 4, 20);
+            Squircle.fill(graphics, (getWidth() - width) / 2, (getHeight() - height) / 2,
+                    width, height, 7, chip);
+            super.paintComponent(graphics);
         }
     }
+
 }

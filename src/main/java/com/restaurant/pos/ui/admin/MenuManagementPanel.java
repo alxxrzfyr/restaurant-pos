@@ -1,12 +1,18 @@
 package com.restaurant.pos.ui.admin;
 
 import com.restaurant.pos.AppContext;
+import com.restaurant.pos.exception.CategoryInUseException;
 import com.restaurant.pos.model.Category;
 import com.restaurant.pos.model.MenuItem;
 import com.restaurant.pos.model.User;
-import com.restaurant.pos.ui.format.MoneyFormatter;
+import com.restaurant.pos.ui.components.InputFilters;
+import com.restaurant.pos.ui.components.SquirclePanel;
+import com.restaurant.pos.ui.components.StripedTableCellRenderer;
+import com.restaurant.pos.ui.format.DisplayLabels;
 import com.restaurant.pos.ui.theme.AppTheme;
 import com.restaurant.pos.ui.theme.Icons;
+import com.restaurant.pos.ui.theme.Squircle;
+import com.restaurant.pos.util.MoneyFormatter;
 import net.miginfocom.swing.MigLayout;
 
 import javax.swing.BorderFactory;
@@ -15,7 +21,6 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
-import javax.swing.JSplitPane;
 import javax.swing.JTable;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
@@ -26,8 +31,6 @@ import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Cursor;
-import java.awt.Dimension;
-import java.awt.Font;
 import java.awt.Frame;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
@@ -52,6 +55,11 @@ public final class MenuManagementPanel extends JPanel {
     private final JLabel catCountLabel = new JLabel();
     private final JLabel itemCountLabel = new JLabel();
 
+    private JButton editCatBtn;
+    private JButton delCatBtn;
+    private JButton editItemBtn;
+    private JButton availabilityBtn;
+
     private List<MenuItem> allMenuItems = new ArrayList<>();
 
     public MenuManagementPanel(AppContext context, User currentUser) {
@@ -66,6 +74,12 @@ public final class MenuManagementPanel extends JPanel {
         add(buildTablesPane(), BorderLayout.CENTER);
 
         loadData();
+        addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentShown(java.awt.event.ComponentEvent e) {
+                loadData();
+            }
+        });
     }
 
     private JPanel buildHeaderBar() {
@@ -75,11 +89,11 @@ public final class MenuManagementPanel extends JPanel {
         JPanel titleBox = new JPanel(new MigLayout("insets 0, wrap 1, gapy 2"));
         titleBox.setOpaque(false);
 
-        JLabel title = new JLabel("Menu & Category Management");
+        JLabel title = new JLabel("Menu");
         title.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_PAGE_TITLE));
         title.setForeground(AppTheme.TEXT_PRIMARY);
 
-        JLabel subtitle = new JLabel("Organize categories, food items, pricing, costs, and availability status");
+        JLabel subtitle = new JLabel("Edit items, prices, and what cashiers can sell");
         subtitle.setFont(AppTheme.captionFont());
         subtitle.setForeground(AppTheme.TEXT_SECONDARY);
 
@@ -107,28 +121,25 @@ public final class MenuManagementPanel extends JPanel {
         } else if (danger) {
             button.setBackground(AppTheme.DANGER_BG);
             button.setForeground(AppTheme.DANGER);
-            button.setBorder(BorderFactory.createCompoundBorder(
-                    BorderFactory.createLineBorder(AppTheme.DANGER_BORDER, 1),
-                    BorderFactory.createEmptyBorder(7, 14, 7, 14)));
+            button.setBorder(BorderFactory.createEmptyBorder(7, 14, 7, 14));
         } else {
             button.setBackground(AppTheme.CARD);
             button.setForeground(AppTheme.TEXT_PRIMARY);
-            button.setBorder(BorderFactory.createCompoundBorder(
-                    BorderFactory.createLineBorder(AppTheme.BORDER, 1),
-                    BorderFactory.createEmptyBorder(7, 14, 7, 14)));
+            button.setBorder(BorderFactory.createEmptyBorder(7, 14, 7, 14));
         }
         return button;
     }
 
-    private JSplitPane buildTablesPane() {
+    private JPanel buildTablesPane() {
         categoryTable.setRowHeight(ROW_HEIGHT);
         categoryTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         categoryTable.getTableHeader().setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_TABLE_HEADER));
         categoryTable.setFont(AppTheme.bodyFont());
-        com.restaurant.pos.ui.components.StripedTableCellRenderer.apply(categoryTable);
+        StripedTableCellRenderer.apply(categoryTable);
         categoryTable.getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
                 filterItemsBySelectedCategory();
+                updateActionStates();
             }
         });
 
@@ -136,17 +147,16 @@ public final class MenuManagementPanel extends JPanel {
         categoryTable.getColumnModel().getColumn(1).setPreferredWidth(160);
         categoryTable.getColumnModel().getColumn(2).setPreferredWidth(60);
 
-        DefaultTableCellRenderer centerRenderer = new DefaultTableCellRenderer();
-        centerRenderer.setHorizontalAlignment(SwingConstants.CENTER);
-        for (int i = 0; i < 3; i++) {
-            categoryTable.getColumnModel().getColumn(i).setCellRenderer(centerRenderer);
-        }
-
         menuItemTable.setRowHeight(ROW_HEIGHT);
         menuItemTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         menuItemTable.getTableHeader().setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_TABLE_HEADER));
         menuItemTable.setFont(AppTheme.bodyFont());
-        com.restaurant.pos.ui.components.StripedTableCellRenderer.apply(menuItemTable);
+        StripedTableCellRenderer.apply(menuItemTable);
+        menuItemTable.getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) {
+                updateActionStates();
+            }
+        });
 
         menuItemTable.getColumnModel().getColumn(0).setPreferredWidth(50);
         menuItemTable.getColumnModel().getColumn(1).setPreferredWidth(200);
@@ -155,17 +165,13 @@ public final class MenuManagementPanel extends JPanel {
         menuItemTable.getColumnModel().getColumn(4).setPreferredWidth(90);
         menuItemTable.getColumnModel().getColumn(5).setPreferredWidth(120);
 
-        for (int i = 0; i < 5; i++) {
-            menuItemTable.getColumnModel().getColumn(i).setCellRenderer(centerRenderer);
-        }
         menuItemTable.getColumnModel().getColumn(5).setCellRenderer(new RoundedPillAvailabilityRenderer());
 
-        JPanel catPanel = new JPanel(new BorderLayout(0, 12));
+        JPanel catPanel = new SquirclePanel(new BorderLayout(0, 12));
         catPanel.setBackground(AppTheme.CARD);
         catPanel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(AppTheme.BORDER),
+                Squircle.border(AppTheme.BORDER, Squircle.PANEL_RADIUS),
                 BorderFactory.createEmptyBorder(16, 16, 16, 16)));
-        catPanel.setMinimumSize(new Dimension(340, 200));
 
         JPanel catHeader = new JPanel(new MigLayout("insets 0, fillx, wrap 1", "[grow, fill]", "[]8[]"));
         catHeader.setOpaque(false);
@@ -185,9 +191,9 @@ public final class MenuManagementPanel extends JPanel {
         catActions.setOpaque(false);
         JButton addCatBtn = createButton("Add", Icons.plus(Color.WHITE, 14), false, true);
         addCatBtn.addActionListener(e -> onAddCategory());
-        JButton editCatBtn = createButton("Edit", Icons.edit(AppTheme.TEXT_PRIMARY, 14), false, false);
+        editCatBtn = createButton("Edit", Icons.edit(AppTheme.TEXT_PRIMARY, 14), false, false);
         editCatBtn.addActionListener(e -> onEditCategory());
-        JButton delCatBtn = createButton("Delete", Icons.trash(AppTheme.DANGER, 14), true, false);
+        delCatBtn = createButton("Delete", Icons.trash(AppTheme.DANGER, 14), true, false);
         delCatBtn.addActionListener(e -> onDeleteCategory());
 
         catActions.add(addCatBtn, "growx, h 34!");
@@ -198,10 +204,10 @@ public final class MenuManagementPanel extends JPanel {
         catPanel.add(catHeader, BorderLayout.NORTH);
         catPanel.add(new JScrollPane(categoryTable), BorderLayout.CENTER);
 
-        JPanel itemPanel = new JPanel(new BorderLayout(0, 12));
+        JPanel itemPanel = new SquirclePanel(new BorderLayout(0, 12));
         itemPanel.setBackground(AppTheme.CARD);
         itemPanel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(AppTheme.BORDER),
+                Squircle.border(AppTheme.BORDER, Squircle.PANEL_RADIUS),
                 BorderFactory.createEmptyBorder(16, 16, 16, 16)));
 
         JPanel itemHeader = new JPanel(new BorderLayout(8, 0));
@@ -209,7 +215,7 @@ public final class MenuManagementPanel extends JPanel {
 
         JPanel itemTitleBox = new JPanel(new MigLayout("insets 0, wrap 1, gapy 2"));
         itemTitleBox.setOpaque(false);
-        JLabel itemTitle = new JLabel("Menu Items");
+        JLabel itemTitle = new JLabel("Menu items");
         itemTitle.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_SECTION_HEADER));
         itemTitle.setForeground(AppTheme.TEXT_PRIMARY);
         itemCountLabel.setFont(AppTheme.captionFont());
@@ -220,35 +226,80 @@ public final class MenuManagementPanel extends JPanel {
 
         JPanel itemActions = new JPanel(new MigLayout("insets 0", "[]8[]8[]"));
         itemActions.setOpaque(false);
-        JButton addItemBtn = createButton("Add Item", Icons.plus(Color.WHITE, 14), false, true);
+        JButton addItemBtn = createButton("Add item", Icons.plus(Color.WHITE, 14), false, true);
         addItemBtn.addActionListener(e -> onAddItem());
-        JButton editItemBtn = createButton("Edit Item", Icons.edit(AppTheme.TEXT_PRIMARY, 14), false, false);
+        editItemBtn = createButton("Edit item", Icons.edit(AppTheme.TEXT_PRIMARY, 14), false, false);
         editItemBtn.addActionListener(e -> onEditItem());
-        JButton toggle86Btn = createButton("Toggle 86'd", Icons.toggleOn(AppTheme.TEXT_PRIMARY, 14), false, false);
-        toggle86Btn.addActionListener(e -> onToggleAvailability());
+        availabilityBtn = createButton("Change availability", Icons.toggleOn(AppTheme.TEXT_PRIMARY, 14), false, false);
+        availabilityBtn.addActionListener(e -> onToggleAvailability());
 
         itemActions.add(addItemBtn, "h 36!");
         itemActions.add(editItemBtn, "h 36!");
-        itemActions.add(toggle86Btn, "h 36!");
+        itemActions.add(availabilityBtn, "h 36!");
         itemHeader.add(itemActions, BorderLayout.EAST);
 
         itemPanel.add(itemHeader, BorderLayout.NORTH);
         itemPanel.add(new JScrollPane(menuItemTable), BorderLayout.CENTER);
 
-        JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, catPanel, itemPanel);
-        splitPane.setDividerLocation(360);
-        splitPane.setOpaque(false);
-        splitPane.setBorder(null);
-        return splitPane;
+        JPanel tables = new JPanel(new MigLayout("insets 0, fill", "[360!,fill]12[grow,fill]", "[grow,fill]"));
+        tables.setOpaque(false);
+        tables.add(catPanel, "grow");
+        tables.add(itemPanel, "grow");
+        return tables;
+    }
+
+    public void refresh() {
+        loadData();
     }
 
     private void loadData() {
+        int prevCatRow = categoryTable.getSelectedRow();
+        Long selectedCategoryId = prevCatRow >= 0 && prevCatRow < categoryTableModel.getRowCount()
+                ? categoryTableModel.getCategoryAt(prevCatRow).id()
+                : null;
+
+        int prevItemRow = menuItemTable.getSelectedRow();
+        Long selectedItemId = prevItemRow >= 0 && prevItemRow < menuItemTableModel.getRowCount()
+                ? menuItemTableModel.getItemAt(prevItemRow).id()
+                : null;
+
         List<Category> categories = context.categoryService().findAllOrdered();
         categoryTableModel.setCategories(categories);
         catCountLabel.setText(categories.size() + " configured");
 
         allMenuItems = context.menuService().findAll();
+
+        if (selectedCategoryId != null) {
+            for (int i = 0; i < categoryTableModel.getRowCount(); i++) {
+                if (Objects.equals(categoryTableModel.getCategoryAt(i).id(), selectedCategoryId)) {
+                    categoryTable.setRowSelectionInterval(i, i);
+                    break;
+                }
+            }
+        }
+
         filterItemsBySelectedCategory();
+
+        if (selectedItemId != null) {
+            for (int i = 0; i < menuItemTableModel.getRowCount(); i++) {
+                if (Objects.equals(menuItemTableModel.getItemAt(i).id(), selectedItemId)) {
+                    menuItemTable.setRowSelectionInterval(i, i);
+                    break;
+                }
+            }
+        }
+
+        updateActionStates();
+    }
+
+    private void updateActionStates() {
+        boolean catSelected = categoryTable.getSelectedRow() >= 0;
+        editCatBtn.setEnabled(catSelected);
+        delCatBtn.setEnabled(catSelected);
+
+        boolean itemSelected = menuItemTable.getSelectedRow() >= 0;
+        editItemBtn.setEnabled(itemSelected);
+        availabilityBtn.setEnabled(itemSelected);
     }
 
     private void filterItemsBySelectedCategory() {
@@ -281,7 +332,7 @@ public final class MenuManagementPanel extends JPanel {
     private void onEditCategory() {
         int selectedRow = categoryTable.getSelectedRow();
         if (selectedRow < 0) {
-            JOptionPane.showMessageDialog(this, "Please select a category to edit.", "Select Category", JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(this, "Select a category to edit.", "Select a category", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         Category cat = categoryTableModel.getCategoryAt(selectedRow);
@@ -295,22 +346,37 @@ public final class MenuManagementPanel extends JPanel {
     private void onDeleteCategory() {
         int selectedRow = categoryTable.getSelectedRow();
         if (selectedRow < 0) {
-            JOptionPane.showMessageDialog(this, "Please select a category to delete.", "Select Category", JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(this, "Select a category to delete.", "Select a category", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         Category cat = categoryTableModel.getCategoryAt(selectedRow);
+        long itemCount = allMenuItems.stream()
+                .filter(item -> Objects.equals(item.categoryId(), cat.id()))
+                .count();
+        if (itemCount > 0) {
+            JOptionPane.showMessageDialog(this,
+                    "Cannot delete category '" + cat.name() + "' because it still contains " + itemCount + " menu item(s).",
+                    "Category in use", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
 
         int choice = JOptionPane.showConfirmDialog(this,
-                "Are you sure you want to delete category '" + cat.name() + "'?\n" +
-                "Any menu items in this category may become unassigned.",
-                "Confirm Category Deletion", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+                "Delete category '" + cat.name() + "'?\n" +
+                "Categories that still contain menu items cannot be deleted.",
+                "Delete category", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
 
         if (choice == JOptionPane.YES_OPTION) {
             try {
                 context.categoryService().delete(cat.id(), currentUser.id(), currentUser.username());
                 loadData();
+            } catch (CategoryInUseException ex) {
+                JOptionPane.showMessageDialog(this,
+                        InputFilters.safeErrorMessage(ex, "Category cannot be deleted while items are assigned to it."),
+                        "Category in use", JOptionPane.WARNING_MESSAGE);
             } catch (Exception ex) {
-                JOptionPane.showMessageDialog(this, "Error deleting category: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+                JOptionPane.showMessageDialog(this,
+                        "Could not delete category: " + InputFilters.safeErrorMessage(ex, "Unexpected error."),
+                        "Error", JOptionPane.ERROR_MESSAGE);
             }
         }
     }
@@ -326,7 +392,7 @@ public final class MenuManagementPanel extends JPanel {
     private void onEditItem() {
         int selectedRow = menuItemTable.getSelectedRow();
         if (selectedRow < 0) {
-            JOptionPane.showMessageDialog(this, "Please select an item to edit.", "Select Item", JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(this, "Select a menu item to edit.", "Select a menu item", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         MenuItem item = menuItemTableModel.getItemAt(selectedRow);
@@ -340,29 +406,32 @@ public final class MenuManagementPanel extends JPanel {
     private void onToggleAvailability() {
         int selectedRow = menuItemTable.getSelectedRow();
         if (selectedRow < 0) {
-            JOptionPane.showMessageDialog(this, "Please select an item to toggle availability.", "Select Item", JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(this, "Select a menu item to change whether cashiers can sell it.",
+                    "Select a menu item", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         MenuItem item = menuItemTableModel.getItemAt(selectedRow);
         boolean newState = !item.available();
-        String actionStr = newState ? "make available" : "mark 86'd (unavailable)";
+        String action = newState ? "Make available" : "Make unavailable";
+        String message = newState
+                ? "Cashiers can sell " + item.name() + " again."
+                : "Cashiers will no longer be able to add " + item.name() + " to new orders.";
+        String[] choices = {action, "Cancel"};
+        int choice = JOptionPane.showOptionDialog(this, message, "Change item availability",
+                JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, choices, choices[1]);
 
-        int choice = JOptionPane.showConfirmDialog(this,
-                "Do you want to " + actionStr + " for '" + item.name() + "'?",
-                "Confirm Availability Change", JOptionPane.YES_NO_OPTION);
-
-        if (choice == JOptionPane.YES_OPTION) {
+        if (choice == 0) {
             try {
                 context.menuService().setAvailability(item.id(), newState, currentUser.id(), currentUser.username());
                 loadData();
             } catch (Exception ex) {
-                JOptionPane.showMessageDialog(this, "Error updating availability: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+                JOptionPane.showMessageDialog(this, "Could not update availability: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
             }
         }
     }
 
     private static final class CategoryTableModel extends AbstractTableModel {
-        private static final String[] COLUMNS = {"ID", "Name", "Order"};
+        private static final String[] COLUMNS = {"ID", "Category", "Position"};
         private List<Category> categories = new ArrayList<>();
 
         void setCategories(List<Category> categories) {
@@ -402,7 +471,7 @@ public final class MenuManagementPanel extends JPanel {
     }
 
     private static final class MenuItemTableModel extends AbstractTableModel {
-        private static final String[] COLUMNS = {"ID", "Name", "Category", "Price", "Cost", "Status"};
+        private static final String[] COLUMNS = {"ID", "Item", "Category", "Price", "Cost", "Availability"};
         private List<MenuItem> items = new ArrayList<>();
 
         void setItems(List<MenuItem> items) {
@@ -438,7 +507,7 @@ public final class MenuManagementPanel extends JPanel {
                 case 2 -> item.categoryName() != null ? item.categoryName() : item.categoryId();
                 case 3 -> MoneyFormatter.format(item.price());
                 case 4 -> item.cost() != null ? MoneyFormatter.format(item.cost()) : "-";
-                case 5 -> item.available() ? "Available" : "86'd";
+                case 5 -> DisplayLabels.availability(item.available());
                 default -> "";
             };
         }
@@ -456,7 +525,7 @@ public final class MenuManagementPanel extends JPanel {
             this.currentStatus = value != null ? value.toString() : "";
             this.isRowSelected = isSelected;
             setHorizontalAlignment(SwingConstants.CENTER);
-            setFont(new Font(Font.SANS_SERIF, Font.BOLD, 11));
+            setFont(AppTheme.titleFont(11));
             setOpaque(false);
 
             if (currentStatus.startsWith("Available")) {

@@ -22,6 +22,7 @@ import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.util.Objects;
 
 public final class AdminMainFrame extends JFrame {
 
@@ -33,7 +34,14 @@ public final class AdminMainFrame extends JFrame {
     private static final String CARD_USERS = "USERS";
 
     private final AppContext context;
-    private final User currentUser;
+    private User currentUser;
+
+    private Sidebar sidebar;
+    private DashboardPanel dashboardPanel;
+    private OrderHistoryPanel orderHistoryPanel;
+    private MenuManagementPanel menuManagementPanel;
+    private ReportsPanel reportsPanel;
+    private UserManagementPanel userManagementPanel;
 
     public AdminMainFrame(AppContext context, User currentUser) {
         super("Restaurant POS - Admin - " + currentUser.displayName());
@@ -45,8 +53,8 @@ public final class AdminMainFrame extends JFrame {
             @Override
             public void windowClosing(WindowEvent e) {
                 JOptionPane.showMessageDialog(AdminMainFrame.this,
-                        "Window closing via titlebar 'X' is disabled.\nPlease use the Log Out button in the sidebar to exit.",
-                        "Logout Required", JOptionPane.WARNING_MESSAGE);
+                        "Use Sign out in the sidebar to return to the sign-in screen.",
+                        "Sign out to close", JOptionPane.WARNING_MESSAGE);
             }
         });
 
@@ -62,52 +70,80 @@ public final class AdminMainFrame extends JFrame {
 
         JPanel cards = new JPanel(new CardLayout());
         cards.setBackground(AppTheme.BACKGROUND);
-        cards.add(new DashboardPanel(context, currentUser), CARD_DASHBOARD);
-        cards.add(new OrderHistoryPanel(context, currentUser), CARD_ORDER_HISTORY);
-        cards.add(new MenuManagementPanel(context, currentUser), CARD_MENU);
-        cards.add(new ReportsPanel(context), CARD_REPORTS);
-        cards.add(new SettingsPanel(context, currentUser), CARD_SETTINGS);
-        cards.add(new UserManagementPanel(context, currentUser), CARD_USERS);
+        dashboardPanel = new DashboardPanel(context, currentUser);
+        orderHistoryPanel = new OrderHistoryPanel(context, currentUser);
+        menuManagementPanel = new MenuManagementPanel(context, currentUser);
+        reportsPanel = new ReportsPanel(context);
+        userManagementPanel = new UserManagementPanel(context, currentUser, this::onCurrentUserUpdated);
 
-        Sidebar sidebar = new Sidebar(cards, (CardLayout) cards.getLayout());
-        sidebar.setCurrentUser(currentUser);
+        cards.add(dashboardPanel, CARD_DASHBOARD);
+        cards.add(orderHistoryPanel, CARD_ORDER_HISTORY);
+        cards.add(menuManagementPanel, CARD_MENU);
+        cards.add(reportsPanel, CARD_REPORTS);
+        cards.add(new SettingsPanel(context, currentUser, () -> reloadPanelsAfterRestore(cards)), CARD_SETTINGS);
+        cards.add(userManagementPanel, CARD_USERS);
+
+        sidebar = new Sidebar(cards, (CardLayout) cards.getLayout());
         sidebar.addProfileCard(currentUser);
-        sidebar.addSection("MAIN");
+        sidebar.addSection("Workspace");
         sidebar.addItem(CARD_DASHBOARD,     "Dashboard");
-        sidebar.addItem(CARD_ORDER_HISTORY, "Order History");
+        sidebar.addItem(CARD_ORDER_HISTORY, "Order history");
         sidebar.addItem(CARD_MENU,          "Menu");
         sidebar.addItem(CARD_REPORTS,       "Reports");
-        sidebar.addSection("SYSTEM");
+        sidebar.addSection("System");
         sidebar.addItem(CARD_SETTINGS,      "Settings");
-        sidebar.addItem(CARD_USERS,         "Users");
+        sidebar.addItem(CARD_USERS,         "Staff");
         sidebar.selectFirst();
 
         sidebar.setLogoutListener(e -> performPasswordProtectedLogout());
 
-        setupKeyboardShortcuts(cards, (CardLayout) cards.getLayout());
+        setupKeyboardShortcuts(sidebar);
 
         content.add(sidebar, BorderLayout.WEST);
         content.add(cards, BorderLayout.CENTER);
         return content;
     }
 
-    private void setupKeyboardShortcuts(JPanel cards, CardLayout cardLayout) {
+    private void onCurrentUserUpdated(User updated) {
+        if (updated != null && Objects.equals(updated.id(), currentUser.id())) {
+            this.currentUser = updated;
+            setTitle("Restaurant POS - Admin - " + updated.displayName());
+            if (sidebar != null) {
+                sidebar.buildProfileCard(updated);
+            }
+        }
+    }
+
+    private void setupKeyboardShortcuts(Sidebar sidebar) {
         JComponent root = getRootPane();
         var inputMap = root.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
         var actionMap = root.getActionMap();
 
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F1, 0), "NAV_DASHBOARD");
         actionMap.put("NAV_DASHBOARD", new AbstractAction() {
-            @Override public void actionPerformed(ActionEvent e) { cardLayout.show(cards, CARD_DASHBOARD); }
+            @Override public void actionPerformed(ActionEvent e) { sidebar.selectFirst(); }
         });
 
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F3, 0), "OPEN_SEARCH");
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F, KeyEvent.CTRL_DOWN_MASK), "OPEN_SEARCH");
         actionMap.put("OPEN_SEARCH", new AbstractAction() {
             @Override public void actionPerformed(ActionEvent e) {
-                new com.restaurant.pos.ui.order.SearchDialog(AdminMainFrame.this, context).setVisible(true);
+                new com.restaurant.pos.ui.order.SearchDialog(AdminMainFrame.this, context, currentUser).setVisible(true);
             }
         });
+    }
+
+    private void reloadPanelsAfterRestore(JPanel cards) {
+        dashboardPanel.refresh();
+        orderHistoryPanel.refresh();
+        menuManagementPanel.refresh();
+        reportsPanel.refresh();
+
+        cards.remove(userManagementPanel);
+        userManagementPanel = new UserManagementPanel(context, currentUser, this::onCurrentUserUpdated);
+        cards.add(userManagementPanel, CARD_USERS);
+        cards.revalidate();
+        cards.repaint();
     }
 
     private void performPasswordProtectedLogout() {

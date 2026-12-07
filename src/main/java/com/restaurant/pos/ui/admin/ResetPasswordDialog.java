@@ -1,9 +1,12 @@
 package com.restaurant.pos.ui.admin;
 
 import com.restaurant.pos.AppContext;
+import com.restaurant.pos.exception.ValidationException;
 import com.restaurant.pos.model.User;
+import com.restaurant.pos.ui.components.InputFilters;
 import com.restaurant.pos.ui.theme.AppTheme;
 import com.restaurant.pos.ui.theme.Icons;
+import com.restaurant.pos.validation.Validator;
 import net.miginfocom.swing.MigLayout;
 
 import javax.swing.BorderFactory;
@@ -26,16 +29,22 @@ final class ResetPasswordDialog extends JDialog {
     private final JPasswordField passwordField = new JPasswordField(20);
     private final JPasswordField confirmPasswordField = new JPasswordField(20);
     private final JLabel errorLabel = new JLabel(" ");
+    private final JButton saveButton = new JButton("Reset password");
 
     private boolean saved = false;
 
     ResetPasswordDialog(Frame owner, AppContext context, User currentUser, User userToReset) {
-        super(owner, "Reset Password - " + userToReset.username(), true);
+        super(owner, "Reset password - " + userToReset.username(), true);
         this.context = context;
         this.currentUser = currentUser;
         this.userToReset = userToReset;
 
+        InputFilters.maxLength(passwordField, 128);
+        InputFilters.maxLength(confirmPasswordField, 128);
+
         setContentPane(buildContent());
+        getRootPane().setDefaultButton(saveButton);
+        InputFilters.bindEscapeToDispose(this);
         pack();
         setLocationRelativeTo(owner);
         setResizable(false);
@@ -49,12 +58,12 @@ final class ResetPasswordDialog extends JDialog {
         JPanel panel = new JPanel(new MigLayout("fillx, insets 24, wrap 2", "[right, 140!][grow,fill]"));
         panel.setBackground(AppTheme.CARD);
 
-        JLabel titleLabel = new JLabel("Reset Password for '" + userToReset.username() + "'");
+        JLabel titleLabel = new JLabel("Reset password for '" + userToReset.username() + "'");
         titleLabel.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_SECTION_HEADER));
         titleLabel.setForeground(AppTheme.TEXT_PRIMARY);
         panel.add(titleLabel, "span 2, gapbottom 12");
 
-        JLabel passLabel = new JLabel("New Password:");
+        JLabel passLabel = new JLabel("New password");
         passLabel.setFont(AppTheme.bodyFont());
         passLabel.setForeground(AppTheme.TEXT_SECONDARY);
         panel.add(passLabel);
@@ -62,7 +71,7 @@ final class ResetPasswordDialog extends JDialog {
         passwordField.setFont(AppTheme.bodyFont());
         panel.add(passwordField, "h 36!");
 
-        JLabel confirmLabel = new JLabel("Confirm Password:");
+        JLabel confirmLabel = new JLabel("Re-enter password");
         confirmLabel.setFont(AppTheme.bodyFont());
         confirmLabel.setForeground(AppTheme.TEXT_SECONDARY);
         panel.add(confirmLabel);
@@ -74,20 +83,20 @@ final class ResetPasswordDialog extends JDialog {
         errorLabel.setForeground(AppTheme.DANGER);
         panel.add(errorLabel, "span 2, gaptop 4, gapbottom 10");
 
-        JButton saveButton = new JButton("Reset Password");
         saveButton.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_BODY));
         saveButton.setIcon(Icons.key(Color.WHITE, 16));
         saveButton.setIconTextGap(6);
         saveButton.setBackground(AppTheme.PRIMARY);
         saveButton.setForeground(Color.WHITE);
         saveButton.setFocusPainted(false);
+        saveButton.setBorder(BorderFactory.createEmptyBorder(8, 16, 8, 16));
         saveButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         saveButton.addActionListener(e -> onSave());
 
         JButton cancelButton = new JButton("Cancel");
         cancelButton.setFont(AppTheme.bodyFont());
         cancelButton.setBackground(AppTheme.CARD);
-        cancelButton.setBorder(BorderFactory.createLineBorder(AppTheme.BORDER));
+        cancelButton.setBorder(BorderFactory.createEmptyBorder(8, 16, 8, 16));
         cancelButton.setFocusPainted(false);
         cancelButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         cancelButton.addActionListener(e -> dispose());
@@ -102,30 +111,33 @@ final class ResetPasswordDialog extends JDialog {
     }
 
     private void onSave() {
+        saveButton.setEnabled(false);
+        errorLabel.setText(" ");
         char[] password = passwordField.getPassword();
         char[] confirm = confirmPasswordField.getPassword();
 
-        if (password.length == 0) {
-            errorLabel.setText("Password cannot be empty.");
-            return;
-        }
-
-        if (!Arrays.equals(password, confirm)) {
-            errorLabel.setText("Passwords do not match.");
-            Arrays.fill(password, '\0');
-            Arrays.fill(confirm, '\0');
-            return;
-        }
-
         try {
+            Validator.requireValidPassword(password);
+            if (!Arrays.equals(password, confirm)) {
+                errorLabel.setText("Passwords do not match.");
+                return;
+            }
+
             context.userService().resetPassword(userToReset.id(), password, currentUser.id(), currentUser.username());
             saved = true;
             dispose();
+        } catch (ValidationException ex) {
+            errorLabel.setText(InputFilters.safeErrorMessage(ex, "Invalid password."));
         } catch (Exception ex) {
-            errorLabel.setText(ex.getMessage());
+            errorLabel.setText(InputFilters.safeErrorMessage(ex, "Could not reset password."));
         } finally {
             Arrays.fill(password, '\0');
             Arrays.fill(confirm, '\0');
+            if (!saved) {
+                passwordField.setText("");
+                confirmPasswordField.setText("");
+                saveButton.setEnabled(true);
+            }
         }
     }
 }

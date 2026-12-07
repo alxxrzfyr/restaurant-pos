@@ -1,10 +1,15 @@
 package com.restaurant.pos.ui.admin;
 
 import com.restaurant.pos.AppContext;
+import com.restaurant.pos.exception.ValidationException;
 import com.restaurant.pos.model.BusinessSettings;
 import com.restaurant.pos.model.User;
+import com.restaurant.pos.ui.components.InputFilters;
+import com.restaurant.pos.ui.components.SquirclePanel;
 import com.restaurant.pos.ui.theme.AppTheme;
 import com.restaurant.pos.ui.theme.Icons;
+import com.restaurant.pos.ui.theme.Squircle;
+import com.restaurant.pos.validation.Validator;
 import net.miginfocom.swing.MigLayout;
 
 import javax.print.PrintService;
@@ -21,15 +26,17 @@ import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Cursor;
-import java.awt.Font;
 import java.io.File;
 import java.math.BigDecimal;
 import java.nio.file.Path;
 
 public final class SettingsPanel extends JPanel {
 
+    private static final String SYSTEM_DEFAULT_PRINTER = "System default printer";
+
     private final AppContext context;
     private final User currentUser;
+    private final Runnable onRestoreCallback;
 
     private final JTextField businessNameField = new JTextField(20);
     private final JTextField branchNameField   = new JTextField(20);
@@ -42,13 +49,18 @@ public final class SettingsPanel extends JPanel {
     private final JTextField machineNoField    = new JTextField(20);
     private final JTextField vatRateField      = new JTextField(10);
 
-    private final JComboBox<String> printerTypeCombo = new JComboBox<>(new String[]{"Standard Printer", "Thermal Receipt Printer"});
+    private final JComboBox<String> printerTypeCombo = new JComboBox<>(new String[]{"Standard printer", "Thermal receipt printer"});
     private final JComboBox<String> availablePrintersCombo = new JComboBox<>();
 
     public SettingsPanel(AppContext context, User currentUser) {
+        this(context, currentUser, null);
+    }
+
+    public SettingsPanel(AppContext context, User currentUser, Runnable onRestoreCallback) {
         super(new BorderLayout(0, 16));
         this.context = context;
         this.currentUser = currentUser;
+        this.onRestoreCallback = onRestoreCallback;
 
         setBackground(AppTheme.BACKGROUND);
         setBorder(BorderFactory.createEmptyBorder(20, 20, 20, 20));
@@ -56,8 +68,19 @@ public final class SettingsPanel extends JPanel {
         add(buildHeaderBar(), BorderLayout.NORTH);
         add(buildMainContent(), BorderLayout.CENTER);
 
-        loadSettings();
         populatePrinters();
+        loadSettings();
+
+        InputFilters.maxLength(businessNameField, 100);
+        InputFilters.maxLength(branchNameField, 100);
+        InputFilters.maxLength(addressField, 200);
+        InputFilters.phone(phoneField, 30);
+        InputFilters.maxLength(tinField, 50);
+        InputFilters.maxLength(vatRegNoField, 50);
+        InputFilters.maxLength(birPermitNoField, 50);
+        InputFilters.maxLength(posSerialNoField, 50);
+        InputFilters.maxLength(machineNoField, 50);
+        InputFilters.decimal(vatRateField, 3, 2);
     }
 
     private JPanel buildHeaderBar() {
@@ -67,11 +90,11 @@ public final class SettingsPanel extends JPanel {
         JPanel titleBox = new JPanel(new MigLayout("insets 0, wrap 1, gapy 2"));
         titleBox.setOpaque(false);
 
-        JLabel title = new JLabel("Application Settings & Configuration");
+        JLabel title = new JLabel("Settings");
         title.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_PAGE_TITLE));
         title.setForeground(AppTheme.TEXT_PRIMARY);
 
-        JLabel subtitle = new JLabel("Configure business profile, BIR tax compliance, hardware devices, and database backups");
+        JLabel subtitle = new JLabel("Business details, receipt printing, and backups");
         subtitle.setFont(AppTheme.captionFont());
         subtitle.setForeground(AppTheme.TEXT_SECONDARY);
 
@@ -79,7 +102,7 @@ public final class SettingsPanel extends JPanel {
         titleBox.add(subtitle);
         header.add(titleBox, "growx");
 
-        JButton saveBtn = new JButton("Save Settings");
+        JButton saveBtn = new JButton("Save settings");
         saveBtn.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_BODY));
         saveBtn.setIcon(Icons.check(Color.WHITE, 16));
         saveBtn.setIconTextGap(8);
@@ -105,39 +128,39 @@ public final class SettingsPanel extends JPanel {
     }
 
     private JPanel buildBusinessProfileCard() {
-        JPanel card = new JPanel(new MigLayout("insets 16 18 16 18, fillx, wrap 2", "[grow, fill]14[grow, fill]", "[]12[]2[]10[]2[]10[]2[]10[]2[]10[]2[]10[]2[]"));
+        JPanel card = new SquirclePanel(new MigLayout("insets 16 18 16 18, fillx, wrap 2", "[grow, fill]14[grow, fill]", "[]12[]2[]10[]2[]10[]2[]10[]2[]10[]2[]10[]2[]"));
         card.setBackground(AppTheme.CARD);
         card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(AppTheme.BORDER),
+                Squircle.border(AppTheme.BORDER, Squircle.PANEL_RADIUS),
                 BorderFactory.createEmptyBorder(0, 0, 0, 0)));
 
         JPanel cardHeader = new JPanel(new MigLayout("insets 0, wrap 1, gapy 2"));
         cardHeader.setOpaque(false);
-        JLabel title = new JLabel("Business Profile & Tax Compliance");
+        JLabel title = new JLabel("Business and tax details");
         title.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_SECTION_HEADER));
         title.setForeground(AppTheme.TEXT_PRIMARY);
-        JLabel sub = new JLabel("Official entity registration details displayed on customer receipts");
+        JLabel sub = new JLabel("Details printed on receipts");
         sub.setFont(AppTheme.captionFont());
         sub.setForeground(AppTheme.TEXT_MUTED);
         cardHeader.add(title);
         cardHeader.add(sub);
         card.add(cardHeader, "span 2, gapbottom 4");
 
-        card.add(createFieldGroup("Restaurant Name", businessNameField));
-        card.add(createFieldGroup("Branch Name (Optional)", branchNameField));
+        card.add(createFieldGroup("Restaurant name", businessNameField));
+        card.add(createFieldGroup("Branch name (optional)", branchNameField));
 
-        card.add(createFieldGroup("Store Address", addressField), "span 2");
+        card.add(createFieldGroup("Restaurant address", addressField), "span 2");
 
-        card.add(createFieldGroup("Contact Phone", phoneField));
-        card.add(createFieldGroup("Taxpayer ID (TIN)", tinField));
+        card.add(createFieldGroup("Phone number", phoneField));
+        card.add(createFieldGroup("Tax ID (TIN)", tinField));
 
-        card.add(createFieldGroup("VAT Registration No", vatRegNoField));
-        card.add(createFieldGroup("BIR Permit No", birPermitNoField));
+        card.add(createFieldGroup("VAT registration no.", vatRegNoField));
+        card.add(createFieldGroup("BIR permit no.", birPermitNoField));
 
-        card.add(createFieldGroup("POS Serial No", posSerialNoField));
-        card.add(createFieldGroup("Machine No (MIN)", machineNoField));
+        card.add(createFieldGroup("POS serial no.", posSerialNoField));
+        card.add(createFieldGroup("Machine ID (MIN)", machineNoField));
 
-        card.add(createFieldGroup("VAT / Tax Rate (%)", vatRateField));
+        card.add(createFieldGroup("VAT rate (%)", vatRateField));
 
         return card;
     }
@@ -153,50 +176,50 @@ public final class SettingsPanel extends JPanel {
     }
 
     private JPanel buildPrinterCard() {
-        JPanel card = new JPanel(new MigLayout("insets 16 18 16 18, fillx, wrap 1", "[grow, fill]", "[]12[]2[]10[]2[]"));
+        JPanel card = new SquirclePanel(new MigLayout("insets 16 18 16 18, fillx, wrap 1", "[grow, fill]", "[]12[]2[]10[]2[]"));
         card.setBackground(AppTheme.CARD);
         card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(AppTheme.BORDER),
+                Squircle.border(AppTheme.BORDER, Squircle.PANEL_RADIUS),
                 BorderFactory.createEmptyBorder(0, 0, 0, 0)));
 
         JPanel cardHeader = new JPanel(new MigLayout("insets 0, wrap 1, gapy 2"));
         cardHeader.setOpaque(false);
-        JLabel title = new JLabel("Receipt Printer Setup");
+        JLabel title = new JLabel("Receipt printer");
         title.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_SECTION_HEADER));
         title.setForeground(AppTheme.TEXT_PRIMARY);
-        JLabel sub = new JLabel("Configure thermal ESC/POS or standard desktop printing devices");
+        JLabel sub = new JLabel("Choose a printer for receipts");
         sub.setFont(AppTheme.captionFont());
         sub.setForeground(AppTheme.TEXT_MUTED);
         cardHeader.add(title);
         cardHeader.add(sub);
         card.add(cardHeader, "gapbottom 4");
 
-        card.add(createFieldGroup("Printer Driver Mode", printerTypeCombo));
-        card.add(createFieldGroup("Default Output Printer", availablePrintersCombo));
+        card.add(createFieldGroup("Printer type", printerTypeCombo));
+        card.add(createFieldGroup("Receipt printer", availablePrintersCombo));
 
         return card;
     }
 
     private JPanel buildDatabaseCard() {
-        JPanel card = new JPanel(new MigLayout("insets 16 18 16 18, fillx, wrap 1", "[grow, fill]", "[]12[]14[]"));
+        JPanel card = new SquirclePanel(new MigLayout("insets 16 18 16 18, fillx, wrap 1", "[grow, fill]", "[]12[]14[]"));
         card.setBackground(AppTheme.CARD);
         card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(AppTheme.BORDER),
+                Squircle.border(AppTheme.BORDER, Squircle.PANEL_RADIUS),
                 BorderFactory.createEmptyBorder(0, 0, 0, 0)));
 
         JPanel cardHeader = new JPanel(new MigLayout("insets 0, wrap 1, gapy 2"));
         cardHeader.setOpaque(false);
-        JLabel title = new JLabel("Database Maintenance & Safety");
+        JLabel title = new JLabel("Data backups");
         title.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_SECTION_HEADER));
         title.setForeground(AppTheme.TEXT_PRIMARY);
-        JLabel sub = new JLabel("Create standalone database backups or restore archives");
+        JLabel sub = new JLabel("Save a copy of your data or restore an earlier copy");
         sub.setFont(AppTheme.captionFont());
         sub.setForeground(AppTheme.TEXT_MUTED);
         cardHeader.add(title);
         cardHeader.add(sub);
         card.add(cardHeader, "gapbottom 4");
 
-        JLabel desc = new JLabel("<html>Create a point-in-time snapshot of sales data, user accounts, and inventory catalog. Backups are stored in the local storage directory.</html>");
+        JLabel desc = new JLabel("<html>Backups save sales, staff accounts, and menu data.<br>Backup files are stored locally.</html>");
         desc.setFont(AppTheme.bodyFont());
         desc.setForeground(AppTheme.TEXT_SECONDARY);
         card.add(desc, "gapbottom 4");
@@ -204,28 +227,24 @@ public final class SettingsPanel extends JPanel {
         JPanel actions = new JPanel(new MigLayout("insets 0", "[]10[]"));
         actions.setOpaque(false);
 
-        JButton backupNowBtn = new JButton("Backup Database");
+        JButton backupNowBtn = new JButton("Create backup");
         backupNowBtn.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_BODY));
         backupNowBtn.setIcon(Icons.database(AppTheme.TEXT_PRIMARY, 14));
         backupNowBtn.setIconTextGap(8);
         backupNowBtn.setBackground(AppTheme.CARD);
         backupNowBtn.setForeground(AppTheme.TEXT_PRIMARY);
-        backupNowBtn.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(AppTheme.BORDER, 1),
-                BorderFactory.createEmptyBorder(8, 16, 8, 16)));
+        backupNowBtn.setBorder(BorderFactory.createEmptyBorder(8, 16, 8, 16));
         backupNowBtn.setFocusPainted(false);
         backupNowBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         backupNowBtn.addActionListener(e -> onBackupNow());
 
-        JButton restoreBtn = new JButton("Restore Database...");
+        JButton restoreBtn = new JButton("Restore from backup");
         restoreBtn.setFont(AppTheme.titleFont(AppTheme.FONT_SIZE_BODY));
         restoreBtn.setIcon(Icons.download(AppTheme.WARNING, 14));
         restoreBtn.setIconTextGap(8);
         restoreBtn.setBackground(AppTheme.WARNING_BG);
         restoreBtn.setForeground(AppTheme.WARNING);
-        restoreBtn.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(AppTheme.WARNING_BORDER, 1),
-                BorderFactory.createEmptyBorder(8, 16, 8, 16)));
+        restoreBtn.setBorder(BorderFactory.createEmptyBorder(8, 16, 8, 16));
         restoreBtn.setFocusPainted(false);
         restoreBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         restoreBtn.addActionListener(e -> onRestore());
@@ -242,7 +261,7 @@ public final class SettingsPanel extends JPanel {
         group.setOpaque(false);
 
         JLabel label = new JLabel(labelText);
-        label.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 11));
+        label.setFont(AppTheme.titleFont(11));
         label.setForeground(AppTheme.TEXT_SECONDARY);
         group.add(label);
 
@@ -264,79 +283,123 @@ public final class SettingsPanel extends JPanel {
         posSerialNoField.setText(settings.posSerialNo());
         machineNoField.setText(settings.machineNo());
         vatRateField.setText(settings.vatRatePercent().toPlainString());
+
+        String printerType = settings.printerType();
+        if (printerType != null && !printerType.isBlank()) {
+            ensureComboContains(printerTypeCombo, printerType);
+            printerTypeCombo.setSelectedItem(printerType);
+        }
+
+        String printerName = settings.printerName();
+        if (printerName == null || printerName.isBlank()) {
+            availablePrintersCombo.setSelectedItem(SYSTEM_DEFAULT_PRINTER);
+        } else {
+            ensureComboContains(availablePrintersCombo, printerName);
+            availablePrintersCombo.setSelectedItem(printerName);
+        }
     }
 
     private void populatePrinters() {
         availablePrintersCombo.removeAllItems();
+        availablePrintersCombo.addItem(SYSTEM_DEFAULT_PRINTER);
         try {
             PrintService[] services = PrintServiceLookup.lookupPrintServices(null, null);
-            if (services.length == 0) {
-                availablePrintersCombo.addItem("No system printers found");
-            } else {
+            if (services != null) {
                 for (PrintService service : services) {
-                    availablePrintersCombo.addItem(service.getName());
+                    ensureComboContains(availablePrintersCombo, service.getName());
                 }
             }
-        } catch (Exception ex) {
-            availablePrintersCombo.addItem("Default Printer");
+        } catch (Exception ignored) {
         }
+    }
+
+    private static void ensureComboContains(JComboBox<String> combo, String value) {
+        for (int i = 0; i < combo.getItemCount(); i++) {
+            if (value.equals(combo.getItemAt(i))) {
+                return;
+            }
+        }
+        combo.addItem(value);
     }
 
     private void onSaveSettings() {
         String name = businessNameField.getText().trim();
-        if (name.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "Business name cannot be empty.", "Validation Error", JOptionPane.ERROR_MESSAGE);
+        String branchName = branchNameField.getText().trim();
+        String address = addressField.getText().trim();
+        String phone = phoneField.getText().trim();
+        String tin = tinField.getText().trim();
+        String vatRegNo = vatRegNoField.getText().trim();
+        String birPermitNo = birPermitNoField.getText().trim();
+        String posSerialNo = posSerialNoField.getText().trim();
+        String machineNo = machineNoField.getText().trim();
+        String vatStr = vatRateField.getText().trim();
+
+        BigDecimal vatRate;
+        try {
+            Validator.requireValidName(name, "Restaurant name");
+            Validator.requireOptionalText(branchName, "Branch name", 100);
+            Validator.requireOptionalText(address, "Restaurant address", 200);
+            Validator.requireOptionalPhone(phone);
+            Validator.requireOptionalText(tin, "Tax ID (TIN)", 50);
+            Validator.requireOptionalText(vatRegNo, "VAT registration no.", 50);
+            Validator.requireOptionalText(birPermitNo, "BIR permit no.", 50);
+            Validator.requireOptionalText(posSerialNo, "POS serial no.", 50);
+            Validator.requireOptionalText(machineNo, "Machine ID (MIN)", 50);
+            vatRate = Validator.parseVatRate(vatStr);
+        } catch (ValidationException ex) {
+            JOptionPane.showMessageDialog(this,
+                    InputFilters.safeErrorMessage(ex, "Please check the entered settings."),
+                    "Invalid settings", JOptionPane.ERROR_MESSAGE);
             return;
         }
 
-        String vatStr = vatRateField.getText().trim();
-        BigDecimal vatRate;
-        try {
-            vatRate = new BigDecimal(vatStr);
-            if (vatRate.compareTo(BigDecimal.ZERO) < 0 || vatRate.compareTo(new BigDecimal("100")) > 0) {
-                JOptionPane.showMessageDialog(this, "VAT rate must be between 0% and 100%.", "Validation Error", JOptionPane.ERROR_MESSAGE);
-                return;
-            }
-        } catch (NumberFormatException ex) {
-            JOptionPane.showMessageDialog(this, "Invalid VAT rate format (e.g. 12.00).", "Validation Error", JOptionPane.ERROR_MESSAGE);
-            return;
-        }
+        String selectedPrinterType = (String) printerTypeCombo.getSelectedItem();
+        String selectedPrinter = (String) availablePrintersCombo.getSelectedItem();
+        String printerName = (selectedPrinter == null || SYSTEM_DEFAULT_PRINTER.equals(selectedPrinter))
+                ? ""
+                : selectedPrinter;
 
         BusinessSettings updated = BusinessSettings.builder()
                 .businessName(name)
-                .branchName(branchNameField.getText().trim())
-                .address(addressField.getText().trim())
-                .phone(phoneField.getText().trim())
-                .tin(tinField.getText().trim())
-                .vatRegNo(vatRegNoField.getText().trim())
-                .birPermitNo(birPermitNoField.getText().trim())
-                .posSerialNo(posSerialNoField.getText().trim())
-                .machineNo(machineNoField.getText().trim())
+                .branchName(branchName)
+                .address(address)
+                .phone(phone)
+                .tin(tin)
+                .vatRegNo(vatRegNo)
+                .birPermitNo(birPermitNo)
+                .posSerialNo(posSerialNo)
+                .machineNo(machineNo)
                 .vatRatePercent(vatRate)
+                .printerType(selectedPrinterType)
+                .printerName(printerName)
                 .build();
 
         try {
             context.settingsService().save(updated, currentUser.id(), currentUser.username());
-            JOptionPane.showMessageDialog(this, "Settings saved successfully.", "Success", JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(this, "Settings saved.", "Settings saved", JOptionPane.INFORMATION_MESSAGE);
         } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "Failed to save settings: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+            JOptionPane.showMessageDialog(this,
+                    "Could not save settings: " + InputFilters.safeErrorMessage(ex, "Unexpected error."),
+                    "Save failed", JOptionPane.ERROR_MESSAGE);
         }
     }
 
     private void onBackupNow() {
         try {
             Path backupPath = context.backupService().backupNow(currentUser.id(), currentUser.username());
-            JOptionPane.showMessageDialog(this, "Backup created successfully at:\n" + backupPath.toAbsolutePath(),
-                    "Backup Complete", JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(this, "Backup saved to:\n" + backupPath.toAbsolutePath(),
+                    "Backup saved", JOptionPane.INFORMATION_MESSAGE);
         } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "Backup failed: " + ex.getMessage(), "Backup Error", JOptionPane.ERROR_MESSAGE);
+            JOptionPane.showMessageDialog(this,
+                    "Backup failed: " + InputFilters.safeErrorMessage(ex, "Unexpected error."),
+                    "Backup failed", JOptionPane.ERROR_MESSAGE);
         }
     }
 
     private void onRestore() {
         JFileChooser chooser = new JFileChooser();
-        chooser.setDialogTitle("Select Database Backup File to Restore");
-        chooser.setFileFilter(new FileNameExtensionFilter("SQLite Database Backup (*.db)", "db"));
+        chooser.setDialogTitle("Choose a backup file");
+        chooser.setFileFilter(new FileNameExtensionFilter("Restaurant POS backup (*.db)", "db"));
 
         if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
             return;
@@ -345,10 +408,10 @@ public final class SettingsPanel extends JPanel {
         File backupFile = chooser.getSelectedFile();
 
         int confirm = JOptionPane.showConfirmDialog(this,
-                "WARNING: Restoring from backup will OVERWRITE the current live database.\n" +
-                "All unsaved changes will be lost.\n\n" +
-                "Are you sure you want to restore from:\n" + backupFile.getAbsolutePath() + "?",
-                "Confirm Database Restore",
+                "Restoring this backup replaces the current sales, menu, and staff data.\n" +
+                "Changes made after the backup will be lost.\n\n" +
+                "Restore this file?\n" + backupFile.getAbsolutePath(),
+                "Restore data from backup",
                 JOptionPane.YES_NO_OPTION,
                 JOptionPane.WARNING_MESSAGE);
 
@@ -358,11 +421,16 @@ public final class SettingsPanel extends JPanel {
 
         try {
             context.backupService().restore(backupFile.toPath(), currentUser.id(), currentUser.username());
-            JOptionPane.showMessageDialog(this, "Database successfully restored from backup.\nSettings will re-load now.",
-                    "Restore Complete", JOptionPane.INFORMATION_MESSAGE);
             loadSettings();
+            if (onRestoreCallback != null) {
+                onRestoreCallback.run();
+            }
+            JOptionPane.showMessageDialog(this, "Data restored. The app will reload the saved settings.",
+                    "Restore complete", JOptionPane.INFORMATION_MESSAGE);
         } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "Restore failed: " + ex.getMessage(), "Restore Error", JOptionPane.ERROR_MESSAGE);
+            JOptionPane.showMessageDialog(this,
+                    "Restore failed: " + InputFilters.safeErrorMessage(ex, "Unexpected error."),
+                    "Restore failed", JOptionPane.ERROR_MESSAGE);
         }
     }
 }
