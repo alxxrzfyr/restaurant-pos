@@ -5,6 +5,7 @@ import com.restaurant.pos.database.DataSourceProvider;
 import com.restaurant.pos.database.MigrationRunner;
 import com.restaurant.pos.ui.login.LoginFrame;
 import com.restaurant.pos.ui.theme.AppTheme;
+import com.restaurant.pos.util.ImageStorage;
 import com.zaxxer.hikari.HikariDataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,7 +27,7 @@ public final class Main {
         Thread.setDefaultUncaughtExceptionHandler(new GlobalExceptionHandler());
         Logger log = LoggerFactory.getLogger(Main.class);
 
-        AppTheme.install();
+        ImageStorage.initialize(dataDirectory.resolve("images"));
 
         AppConfig config = new AppConfig();
         Path backupDirectory = dataDirectory.resolve("backups");
@@ -37,21 +38,18 @@ public final class Main {
         }
 
         HikariDataSource dataSource = DataSourceProvider.create(config, dataDirectory);
+        Runtime.getRuntime().addShutdownHook(new Thread(dataSource::close, "db-shutdown"));
         MigrationRunner.migrate(dataSource);
 
         AppContext context = new AppContext(config, dataSource, backupDirectory);
         context.bootstrapService().ensureDefaultAdminExists();
 
-        SwingUtilities.invokeLater(() -> new LoginFrame(context).setVisible(true));
+        SwingUtilities.invokeLater(() -> {
+            AppTheme.install();
+            new LoginFrame(context).setVisible(true);
+        });
     }
 
-    /**
-     * Resolves a per-user, writable directory for the application's database,
-     * backups, and logs. Falls back to the current working directory only if
-     * the OS-specific user data location cannot be determined, so the app
-     * never depends on being launched from a directory the OS considers
-     * writable (e.g. Program Files on Windows).
-     */
     private static Path resolveAppDataDirectory() {
         String os = System.getProperty("os.name", "").toLowerCase();
         Path base;

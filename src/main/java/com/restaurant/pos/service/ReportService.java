@@ -1,5 +1,6 @@
 package com.restaurant.pos.service;
 
+import com.restaurant.pos.exception.ValidationException;
 import com.restaurant.pos.model.Money;
 import com.restaurant.pos.model.Order;
 import com.restaurant.pos.model.OrderLineItem;
@@ -27,6 +28,7 @@ public final class ReportService {
     }
 
     public SalesReport salesReport(Instant from, Instant to) {
+        validateDateRange(from, to);
         List<Order> orders = orderRepository.findByStatusAndDateRange(OrderStatus.PAID, from, to);
 
         Money gross = Money.ZERO;
@@ -37,7 +39,7 @@ public final class ReportService {
         for (Order order : orders) {
             gross = gross.add(order.totalDue());
             vat = vat.add(order.vatAmount());
-            itemsSold += order.itemCount();
+            itemsSold = Math.addExact(itemsSold, order.itemCount());
 
             for (OrderLineItem line : order.lineItems()) {
                 byItem.computeIfAbsent(line.itemName(), name -> new TopSellingItemAccumulator())
@@ -56,6 +58,7 @@ public final class ReportService {
     }
 
     public List<CashierSalesReport> salesByCashier(Instant from, Instant to) {
+        validateDateRange(from, to);
         List<Order> orders = orderRepository.findByStatusAndDateRange(OrderStatus.PAID, from, to);
         Map<Long, CashierSalesAccumulator> byCashier = new LinkedHashMap<>();
 
@@ -63,19 +66,35 @@ public final class ReportService {
             byCashier.computeIfAbsent(order.cashierId(), id -> new CashierSalesAccumulator())
                     .add(order.totalDue());
         }
+        if (byCashier.isEmpty()) {
+            return List.of();
+        }
+
+        Map<Long, String> displayNamesById = new java.util.HashMap<>();
+        for (User user : userRepository.findAll()) {
+            displayNamesById.put(user.id(), user.displayName());
+        }
 
         return byCashier.entrySet().stream()
                 .map(entry -> new CashierSalesReport(
-                        cashierName(entry.getKey()), entry.getValue().orderCount, entry.getValue().total))
+                        displayNamesById.getOrDefault(entry.getKey(), "Unknown"),
+                        entry.getValue().orderCount,
+                        entry.getValue().total))
                 .toList();
     }
 
     public List<Order> voidReport(Instant from, Instant to) {
+        validateDateRange(from, to);
         return orderRepository.findByStatusAndDateRange(OrderStatus.VOIDED, from, to);
     }
 
-    private String cashierName(long cashierId) {
-        return userRepository.findById(cashierId).map(User::displayName).orElse("Unknown");
+    private static void validateDateRange(Instant from, Instant to) {
+        if (from == null || to == null) {
+            throw new ValidationException("Date range start and end are required.");
+        }
+        if (from.isAfter(to)) {
+            throw new ValidationException("Start date cannot be after end date.");
+        }
     }
 
     private static final class TopSellingItemAccumulator {
@@ -83,7 +102,7 @@ public final class ReportService {
         private Money revenue = Money.ZERO;
 
         void add(int additionalQuantity, Money additionalRevenue) {
-            quantity += additionalQuantity;
+            quantity = Math.addExact(quantity, additionalQuantity);
             revenue = revenue.add(additionalRevenue);
         }
     }
@@ -93,7 +112,7 @@ public final class ReportService {
         private Money total = Money.ZERO;
 
         void add(Money orderTotal) {
-            orderCount++;
+            orderCount = Math.addExact(orderCount, 1);
             total = total.add(orderTotal);
         }
     }

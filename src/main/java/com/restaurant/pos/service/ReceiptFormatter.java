@@ -4,7 +4,8 @@ import com.restaurant.pos.model.BusinessSettings;
 import com.restaurant.pos.model.Order;
 import com.restaurant.pos.model.OrderLineItem;
 import com.restaurant.pos.model.Payment;
-import com.restaurant.pos.ui.format.MoneyFormatter;
+import com.restaurant.pos.model.PaymentMethod;
+import com.restaurant.pos.util.MoneyFormatter;
 
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -105,7 +106,7 @@ public final class ReceiptFormatter {
 
     private static void appendItemsTable(StringBuilder sb, Order order) {
 
-        sb.append(String.format("%-3s %-26s %10s%n", "Qty", "Item Description", "Amount"));
+        sb.append(String.format("%-3s %-26s %10s\n", "Qty", "Item Description", "Amount"));
         sb.append(SINGLE_DIVIDER).append("\n");
 
         for (OrderLineItem item : order.lineItems()) {
@@ -116,7 +117,7 @@ public final class ReceiptFormatter {
             for (int i = 0; i < descLines.size(); i++) {
                 String currentQty = (i == 0) ? qtyStr : "";
                 String currentAmount = (i == 0) ? amountStr : "";
-                sb.append(String.format("%-3s %-26s %10s%n", currentQty, descLines.get(i), currentAmount));
+                sb.append(String.format("%-3s %-26s %10s\n", currentQty, descLines.get(i), currentAmount));
             }
         }
 
@@ -126,12 +127,12 @@ public final class ReceiptFormatter {
     private static void appendSummary(StringBuilder sb, Order order) {
         sb.append(formatPair("Subtotal", MoneyFormatter.formatPlain(order.subtotal()))).append("\n");
 
-        String vatLabel = "VAT (" + order.vatRatePercent().stripTrailingZeros().toPlainString() + "%)";
-        sb.append(formatPair(vatLabel, MoneyFormatter.formatPlain(order.vatAmount()))).append("\n");
-
         if (order.discountAmount().isPositive()) {
             sb.append(formatPair("Discount", "-" + MoneyFormatter.formatPlain(order.discountAmount()))).append("\n");
         }
+
+        String vatLabel = "VAT (" + order.vatRatePercent().stripTrailingZeros().toPlainString() + "%)";
+        sb.append(formatPair(vatLabel, MoneyFormatter.formatPlain(order.vatAmount()))).append("\n");
 
         sb.append(DOUBLE_DIVIDER).append("\n");
         sb.append(formatPair("TOTAL", "PHP " + MoneyFormatter.formatPlain(order.totalDue()))).append("\n");
@@ -140,8 +141,15 @@ public final class ReceiptFormatter {
 
     private static void appendPaymentDetails(StringBuilder sb, Payment payment) {
         sb.append(formatPair("Payment Method", payment.method().displayName())).append("\n");
-        sb.append(formatPair("Cash Tendered", "PHP " + MoneyFormatter.formatPlain(payment.amountTendered()))).append("\n");
-        sb.append(formatPair("Change", "PHP " + MoneyFormatter.formatPlain(payment.changeGiven()))).append("\n");
+        if (payment.method() == PaymentMethod.CASH) {
+            sb.append(formatPair("Cash Tendered", "PHP " + MoneyFormatter.formatPlain(payment.amountTendered()))).append("\n");
+            sb.append(formatPair("Change", "PHP " + MoneyFormatter.formatPlain(payment.changeGiven()))).append("\n");
+        } else {
+            sb.append(formatPair("Amount Paid", "PHP " + MoneyFormatter.formatPlain(payment.amountTendered()))).append("\n");
+            if (payment.referenceNumber() != null && !payment.referenceNumber().isBlank()) {
+                sb.append(formatPair("Ref #", payment.referenceNumber())).append("\n");
+            }
+        }
         sb.append(SINGLE_DIVIDER).append("\n");
     }
 

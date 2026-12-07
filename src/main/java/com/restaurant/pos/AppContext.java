@@ -16,6 +16,7 @@ import com.restaurant.pos.repository.sqlite.SqliteOrderRepository;
 import com.restaurant.pos.repository.sqlite.SqlitePaymentRepository;
 import com.restaurant.pos.repository.sqlite.SqliteSettingsRepository;
 import com.restaurant.pos.repository.sqlite.SqliteUserRepository;
+import com.restaurant.pos.security.LoginRateLimiter;
 import com.restaurant.pos.service.AuditService;
 import com.restaurant.pos.service.AuthService;
 import com.restaurant.pos.service.BackupService;
@@ -62,16 +63,18 @@ public final class AppContext {
         AuditEventRepository auditEventRepository = new SqliteAuditEventRepository(connectionManager);
 
         this.auditService = new AuditService(auditEventRepository);
-        com.restaurant.pos.security.LoginRateLimiter rateLimiter = com.restaurant.pos.security.LoginRateLimiter.createDefault();
+        LoginRateLimiter rateLimiter = LoginRateLimiter.createDefault();
         this.authService = new AuthService(userRepository, auditService, config, rateLimiter);
         this.categoryService = new CategoryService(categoryRepository, menuItemRepository, authService, auditService);
-        this.menuService = new MenuService(menuItemRepository, authService, auditService);
+        this.menuService = new MenuService(menuItemRepository, categoryRepository, authService, auditService);
         this.settingsService = new SettingsService(settingsRepository, authService, auditService);
         this.paymentProcessor = new MockPaymentProcessor();
-        this.orderService = new OrderService(orderRepository, paymentRepository, settingsService, paymentProcessor, auditService);
+        this.orderService = new OrderService(orderRepository, paymentRepository, menuItemRepository,
+                settingsService, paymentProcessor, authService, auditService);
         this.userService = new UserService(userRepository, authService, auditService);
         this.reportService = new ReportService(orderRepository, userRepository);
-        this.backupService = new BackupService(connectionManager, backupDirectory, auditService);
+        this.backupService = new BackupService(connectionManager, dataSource, userRepository,
+                authService, backupDirectory, auditService);
         this.bootstrapService = new BootstrapService(userRepository, authService);
     }
 

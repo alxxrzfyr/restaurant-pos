@@ -27,11 +27,18 @@ public final class BootstrapService {
         }
 
         char[] password = DEFAULT_ADMIN_PASSWORD.toCharArray();
+        String hash;
+        try {
+            hash = authService.hashPassword(password);
+        } finally {
+            java.util.Arrays.fill(password, '\0');
+        }
         User admin = User.builder()
                 .username(DEFAULT_ADMIN_USERNAME)
                 .displayName("Administrator")
-                .passwordHash(authService.hashPassword(password))
+                .passwordHash(hash)
                 .role(Role.ADMINISTRATOR)
+                .requiresPasswordChange(true)
                 .build();
         userRepository.insert(admin);
         log.warn("Created default admin account (username: {}). Change this password immediately.",

@@ -1,13 +1,17 @@
 package com.restaurant.pos.service;
 
 import com.restaurant.pos.database.ConnectionManager;
+import com.restaurant.pos.database.MigrationRunner;
 import com.restaurant.pos.model.AuditEventType;
+import com.restaurant.pos.repository.UserRepository;
 
+import javax.sql.DataSource;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Statement;
 import java.time.Instant;
-import java.time.format.DateTimeFormatter;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 
 public final class BackupService {
 
@@ -15,16 +19,24 @@ public final class BackupService {
             DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC);
 
     private final ConnectionManager connectionManager;
+    private final DataSource dataSource;
+    private final UserRepository userRepository;
+    private final AuthService authService;
     private final Path backupDirectory;
     private final AuditService auditService;
 
-    public BackupService(ConnectionManager connectionManager, Path backupDirectory, AuditService auditService) {
+    public BackupService(ConnectionManager connectionManager, DataSource dataSource, UserRepository userRepository,
+                         AuthService authService, Path backupDirectory, AuditService auditService) {
         this.connectionManager = connectionManager;
+        this.dataSource = dataSource;
+        this.userRepository = userRepository;
+        this.authService = authService;
         this.backupDirectory = backupDirectory;
         this.auditService = auditService;
     }
 
     public Path backupNow(long actingUserId, String actingUsername) {
+        authService.requireAdmin(actingUserId);
         String fileName = "restaurant-pos-" + TIMESTAMP_FORMAT.format(Instant.now()) + ".db";
         Path backupFile = backupDirectory.resolve(fileName);
 
@@ -40,7 +52,8 @@ public final class BackupService {
     }
 
     public void restore(Path backupFile, long actingUserId, String actingUsername) {
-        if (backupFile == null || !java.nio.file.Files.isRegularFile(backupFile)) {
+        authService.requireAdmin(actingUserId);
+        if (backupFile == null || !Files.isRegularFile(backupFile)) {
             throw new IllegalArgumentException("Backup file does not exist or is not a valid file: " + backupFile);
         }
         connectionManager.execute(connection -> {
@@ -50,7 +63,10 @@ public final class BackupService {
             }
         });
 
-        auditService.record(AuditEventType.BACKUP_RESTORED, actingUserId, actingUsername, backupFile.toString());
+        MigrationRunner.migrate(dataSource);
+
+        Long auditUserId = userRepository.findById(actingUserId).isPresent() ? actingUserId : null;
+        auditService.record(AuditEventType.BACKUP_RESTORED, auditUserId, actingUsername, backupFile.toString());
     }
 
     private static String quote(Path path) {
